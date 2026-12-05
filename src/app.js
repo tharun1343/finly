@@ -30,8 +30,8 @@ const closedItems = () => st().items.filter(i => i.status === 'closed' && i.kind
 const lends = () => st().items.filter(i => i.kind === 'lend').concat(sharedLends());
 const activeLends = () => lends().filter(i => i.status === 'active');
 const lendWho = it => it.dir === 'lent' ? `Collect from ${it.person}` : `Repay ${it.person}`;
-/** Round r's date. Once a chit has an anchor (a round's actual date), later rounds follow it instead of the start date. */
-const roundDate = (c, r) => c.anchorRound && c.anchorDate && r > c.anchorRound
+/** Round r's date. Once a chit has an anchor (a round's actual or rescheduled date), that round and the later ones follow it instead of the start date. */
+const roundDate = (c, r) => c.anchorRound && c.anchorDate && r >= c.anchorRound
   ? addMonths(c.anchorDate, (r - c.anchorRound) * c.interval, parseISO(c.anchorDate).getDate())
   : addMonths(c.start, (r - 1) * c.interval, parseISO(c.start).getDate());
 const effReminders = it => it.reminders ?? (cat(it.catId)?.reminders ?? [1]);
@@ -175,6 +175,7 @@ function billCard(it, i){
     ${middle}
     <div class="ic-foot"><div class="figs">${figs}</div><div class="actions">
       ${paidByOther(it) ? `${it.payer.phone ? `<button type="button" class="round-btn call-btn" data-act="pcall" aria-label="Call ${esc(it.payer.name)}">${ICON.call}</button>` : ''}<button type="button" class="round-btn remind-btn" data-act="premind" aria-label="Send ${esc(it.payer.name)} a reminder">${ICON.bell}</button>` : ''}
+      ${it.ongoing ? '' : `<button class="round-btn ghost" data-act="fclose" aria-label="Foreclose ${esc(it.name)}">${ICON.lock}</button>`}
       <button class="round-btn ghost" data-act="edit" aria-label="Edit ${esc(it.name)}">${ICON.edit}</button>
       <button class="pay-btn ${recent ? 'paid' : ''}" data-act="pay" aria-label="${recent ? 'Paid this cycle' : 'Mark as paid'}">${ICON.check}<span>${recent ? 'Paid' : 'Mark as paid'}</span></button></div></div>
   </article>`;
@@ -192,7 +193,7 @@ function chitCompact(it, i){
       <div class="fig"><span class="fig-label">Paid in</span><span class="fig-value">${fmtMoney(it.paidIn)}</span></div>
       ${taken ? `<div class="fig"><span class="fig-label">Still owe</span><span class="fig-value neg">${fmtMoney(it.installment * (it.members - it.roundsDone))}</span></div>`
               : `<div class="fig"><span class="fig-label">Commission</span><span class="fig-value pos">+${fmtMoney(it.commission)}</span></div>`}</div>
-      <div class="actions"><button class="round-btn ghost" data-act="hist" aria-label="View all rounds">${ICON.history}</button><button class="round-btn ghost" data-act="edit" aria-label="Edit ${esc(it.name)}">${ICON.edit}</button>
+      <div class="actions"><button class="round-btn ghost" data-act="hist" aria-label="View all rounds">${ICON.history}</button><button class="round-btn ghost" data-act="date" aria-label="Reschedule round ${r}">${ICON.cal}</button><button class="round-btn ghost" data-act="edit" aria-label="Edit ${esc(it.name)}">${ICON.edit}</button>
       <button class="pay-btn" data-act="pay" aria-label="Mark round ${r} as paid">${ICON.check}<span>Mark as paid</span></button></div></div>
   </article>`;
 }
@@ -302,7 +303,7 @@ function toggleChit(card){
 function chitDetail(it, i){
   const c = cat('chit'), r = it.roundsDone + 1, due = nextDue(it), taken = !!it.taken, left = it.members - it.roundsDone;
   const meta = `${fmtMoney(it.pot)} · ${it.members} people · every ${it.interval === 1 ? 'month' : it.interval + ' months'}${it.agent ? ' · Agent ' + esc(it.agent) : ''}`;
-  const dateBtn = `<button class="m-edit" data-act="date">${ICON.edit}Change date</button>`;
+  const dateBtn = `<button class="m-edit" data-act="date">${ICON.edit}Reschedule</button>`;
   let metrics, note;
   if(taken){
     const owe = it.installment * left, net = it.taken.received - (it.paidIn + owe);
@@ -328,6 +329,7 @@ function chitDetail(it, i){
       <button class="btn btn-primary btn-grow nowrap" data-act="pay" aria-label="Mark round ${r} as paid">${ICON.check}Mark as paid</button>
       <button class="round-btn ghost" data-act="edit" aria-label="Edit">${ICON.edit}</button>
       <button class="round-btn ghost" data-act="hist" aria-label="View all rounds">${ICON.history}</button>
+      <button class="round-btn ghost" data-act="date" aria-label="Reschedule round ${r}">${ICON.cal}</button>
       <button class="round-btn ghost" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}</button></div>
   </article>`;
 }
@@ -346,8 +348,9 @@ function renderWallet(){
   const cl = closedItems();
   $('#closedCount').textContent = cl.length ? `(${cl.length})` : '';
   setHTML($('#closedList'), cl.length ? cl.map(it => { const c = cat(it.catId);
-    const sub = it.kind === 'chit' ? `${it.members} rounds${it.taken ? ' · received ' + fmtMoney(it.taken.received) : ''}` : `${it.tenureTotal} months`;
-    return `<div class="closed-row" data-id="${it.id}" style="--accent:${catColor(c)}"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="cr-name">${esc(it.name)}</div><div class="cr-sub">Closed ${fmtDate(it.closedOn)} · ${sub}</div></div><div class="cr-amt"><span>Paid</span>${fmtMoney(itemPaid(it))}</div>
+    const sub = it.kind === 'chit' ? `${it.members} rounds${it.taken ? ' · received ' + fmtMoney(it.taken.received) : ''}`
+      : it.foreclosed ? `${it.tenureTotal - it.foreclosed.emisLeft} of ${it.tenureTotal} paid${it.foreclosed.saved > 0 ? ` · saved ${fmtMoney(it.foreclosed.saved)}` : ''}` : `${it.tenureTotal} months`;
+    return `<div class="closed-row" data-id="${it.id}" style="--accent:${catColor(c)}"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="cr-name">${esc(it.name)}</div><div class="cr-sub">${it.foreclosed ? 'Foreclosed' : 'Closed'} ${fmtDate(it.closedOn)} · ${sub}</div></div><div class="cr-amt"><span>Paid</span>${fmtMoney(itemPaid(it))}</div>
       ${it.kind === 'chit' ? `<button class="mini-btn" data-act="hist" aria-label="View all rounds of ${esc(it.name)}">${ICON.history}</button>` : ''}<button class="mini-btn" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}</button></div>`; }).join('')
     : '<div class="empty" style="padding:22px">Completed EMIs and chits move here automatically.</div>');
 }
@@ -479,6 +482,7 @@ function onCardAction(e){
   const act = btn.dataset.act;
   if(act === 'edit') return it.kind === 'chit' ? openChitSheet(it) : openBillSheet(it);
   if(act === 'hist') return openChitRounds(it);
+  if(act === 'fclose') return openForeclose(it);
   if(act === 'ctoggle') return toggleChit(card);
   if(act === 'files') return openFilesSheet(it);
   if(act === 'pcall') return callNumber(it.payer.name, it.payer.phone);
@@ -1023,34 +1027,102 @@ function applyEditRounds(x, rows){
   x.paidIn = round2(x.history.reduce((t, h) => t + h.paid, 0));
   x.commission = round2(x.history.reduce((t, h) => t + (h.share || 0), 0));
   const last = x.history[x.history.length - 1];
-  if(last && last.date !== lastBefore){ x.anchorRound = last.round; x.anchorDate = last.date; }
+  if(last && last.date !== lastBefore && !(x.anchorRound > last.round)){ x.anchorRound = last.round; x.anchorDate = last.date; }
   if(x.status === 'closed' && last) x.closedOn = last.date;
 }
 
-/* ---------- announced auction date ---------- */
+/* ---------- reschedule the next auction (and, by default, every round after it) ---------- */
 let dateChit = null;
 function openAuctionDate(it){
   dateChit = it; clearForm('auctionDateSheet');
   const r = it.roundsDone + 1;
   $('#adSub').textContent = `Round ${r} of ${it.members} · ${it.name}`;
   $('#adDate').value = nextDue(it);
-  $('#adHint').textContent = `By the regular schedule this round falls on ${fmtDate(roundDate(it, r))}. Reminders will follow the date you set.`;
+  setSwitch('adShift', true);
+  $('#adShiftRow').classList.toggle('hidden', r >= it.members);
   $('#adReset').classList.toggle('hidden', !announced(it));
-  $('#adSave').textContent = announced(it) ? 'Update auction date' : 'Set auction date';
+  $('#adSave').textContent = 'Reschedule';
+  drawAuctionDate();
   openSheet('auctionDateSheet');
+}
+function drawAuctionDate(){
+  const it = dateChit, r = it.roundsDone + 1, v = $('#adDate').value, shift = isOn('adShift') && r < it.members;
+  const was = nextDue(it);
+  $('#adHint').textContent = `Scheduled for ${fmtDate(was)}.`;
+  $('#adShiftSub').textContent = shift ? 'Every later round follows this new date' : `Only round ${r} moves; later rounds stay as scheduled`;
+  if(!v){ $('#adCalc').innerHTML = ''; return; }
+  const after = shift ? { ...it, anchorRound:r, anchorDate:v } : it, rows = [];
+  for(let k = r; k <= Math.min(it.members, r + 2); k++) rows.push([k, k === r && !shift ? was : roundDate(it, k), k === r ? v : roundDate(after, k)]);
+  $('#adCalc').innerHTML = rows.map(([k, a, b]) => `<div class="calc-line"><span>Round ${k}</span><b>${a === b ? fmtDate(b) : `${fmtShort(a)} → ${fmtDate(b)}`}</b></div>`).join('')
+    + (it.members > r + 2 ? `<div class="calc-line total"><span>Last round (${it.members})</span><b>${fmtShort(roundDate(it, it.members))} → ${fmtDate(roundDate(after, it.members))}</b></div>` : '');
+  footShadow($('#auctionDateSheet'));
 }
 function saveAuctionDate(){
   const it = dateChit; if(!it) return;
-  const v = $('#adDate').value, last = it.history[it.history.length - 1]?.date, r = it.roundsDone + 1;
+  const v = $('#adDate').value, last = it.history[it.history.length - 1]?.date, r = it.roundsDone + 1, shift = isOn('adShift') && r < it.members;
   if(setInvalid('adDateG', !v || (last && diffDays(last, v) <= 0), 'adErr', last ? `Pick a date after the last recorded round (${fmtDate(last)}).` : 'Pick a date.')) return;
   closeSheet('auctionDateSheet');
-  commit(() => Object.assign(findItem(it.id), { nextDate:v, nextDateRound:r }), { type:'success', title:`Round ${r} set for ${fmtDate(v)}`, body:'Reminders updated to the new date.' });
+  if(shift) commit(() => { const x = findItem(it.id); delete x.nextDate; delete x.nextDateRound; x.anchorRound = r; x.anchorDate = v; },
+    { type:'success', title:`Round ${r} moved to ${fmtDate(v)}`, body:`The remaining rounds moved too · last round ${fmtDate(roundDate({ ...it, anchorRound:r, anchorDate:v }, it.members))}` });
+  else commit(() => Object.assign(findItem(it.id), { nextDate:v, nextDateRound:r }), { type:'success', title:`Round ${r} set for ${fmtDate(v)}`, body:'Reminders updated to the new date.' });
   flashCard(it.id);
+}
+function postponeAuction(){
+  const it = dateChit, base = $('#adDate').value || nextDue(it);
+  $('#adDate').value = addMonths(base, 1, parseISO(base).getDate());
+  $('#adDate').dispatchEvent(new Event('change'));
+  drawAuctionDate();
 }
 function resetAuctionDate(){
   const it = dateChit; if(!it) return;
   closeSheet('auctionDateSheet');
   commit(() => { const x = findItem(it.id); delete x.nextDate; delete x.nextDateRound; }, { type:'success', title:'Back to the regular schedule', body:`Round ${it.roundsDone + 1} · ${fmtDate(roundDate(it, it.roundsDone + 1))}` });
+}
+
+/* ---------- foreclose an EMI: close it early with one payment ---------- */
+let foreItem = null;
+function openForeclose(it){
+  foreItem = it; clearForm('foreSheet');
+  const left = round2(it.amount * it.tenureLeft);
+  $('#fcTitle').textContent = `Foreclose ${it.name}`;
+  $('#fcSub').textContent = `${it.tenureLeft} ${ev(it) === 1 ? 'EMI' : 'payment'}${it.tenureLeft === 1 ? '' : 's'} left · ${fmtMoney(left)}`;
+  const lastPaid = it.history.length ? it.history[it.history.length - 1].date : null;
+  $('#fcDate').value = T; $('#fcDate').max = T; if(lastPaid) $('#fcDate').min = lastPaid; else $('#fcDate').removeAttribute('min');
+  setNum('fcAmt', left); setNum('fcFee', '');
+  drawForeclose();
+  openSheet('foreSheet');
+}
+function foreCheck(){
+  const it = foreItem, amt = num($('#fcAmt').value), fee = num($('#fcFee').value || 0), left = round2(it.amount * it.tenureLeft);
+  return { it, amt, fee, left, date: $('#fcDate').value, ok: amt > 0 && amt <= 1e9 && fee >= 0 && fee <= 1e8 };
+}
+function drawForeclose(){
+  const c = foreCheck(), total = round2((c.amt || 0) + (c.fee || 0)), diff = round2(c.left - total);
+  $('#fcCalc').innerHTML = !(c.amt > 0) ? '<div class="calc-line"><span>Enter the amount you paid to close it.</span></div>'
+    : `<div class="calc-line"><span>Paid so far</span><b>${fmtMoney(c.it.paid)}</b></div>
+       <div class="calc-line"><span>EMIs left if you kept paying</span><b>${fmtMoney(c.left)}</b></div>
+       <div class="calc-line"><span>Paid to close${c.fee ? ' (incl. charges)' : ''}</span><b>${fmtMoney(total)}</b></div>
+       <div class="calc-line total"><span>${diff >= 0 ? 'You save' : 'Extra cost'}</span><b class="${diff >= 0 ? 'pos' : 'neg'}">${fmtMoney(Math.abs(diff))}</b></div>
+       <div class="calc-line"><span>Total paid on this loan</span><b>${fmtMoney(round2(c.it.paid + total))}</b></div>`;
+  $('#fcSave').disabled = !c.ok;
+  footShadow($('#foreSheet'));
+}
+function saveForeclose(){
+  const c = foreCheck();
+  let bad = setInvalid('fcDateG', !c.date || diffDays(T, c.date) > 0 || (c.it.history.length && dayNum(c.date) < dayNum(c.it.history[c.it.history.length - 1].date)));
+  bad += setInvalid('fcAmtG', !(c.amt > 0 && c.amt <= 1e9));
+  bad += setInvalid('fcFeeG', !(c.fee >= 0 && c.fee <= 1e8));
+  if(bad) return;
+  const id = c.it.id, name = c.it.name, total = round2(c.amt + c.fee), saved = round2(c.left - total);
+  confirmBox({ title:`Foreclose ${name}?`, body:`You paid ${fmtMoney(total)} on ${fmtDate(c.date)} to close it. It moves to Closed and its reminders stop. You can undo right after.`, yes:'Foreclose', danger:false, onYes: async () => {
+    closeSheet('foreSheet');
+    await animateOut(id);
+    commit(() => { const x = findItem(id);
+      x.history.push({ date:c.date, amount:total, foreclose:true, n:null, ...(c.fee ? { closeFee:round2(c.fee) } : {}) });
+      x.foreclosed = { date:c.date, amount:round2(c.amt), charges:round2(c.fee), emisLeft:x.tenureLeft, saved };
+      x.paid = round2(x.paid + total); x.lastPaid = c.date; x.tenureLeft = 0; x.status = 'closed'; x.closedOn = c.date; },
+      { type:'success', title:`${name} foreclosed 🎉`, body: saved > 0 ? `Saved ${fmtMoney(saved)} against the EMIs left · moved to Closed.` : 'Moved to Closed.' });
+  }});
 }
 
 /* ---------- record a chit round ---------- */
@@ -2717,6 +2789,11 @@ function wire(){
   $('#rSave').addEventListener('click', saveRound);
   $('#adSave').addEventListener('click', saveAuctionDate);
   $('#adReset').addEventListener('click', resetAuctionDate);
+  $('#adNext').addEventListener('click', postponeAuction);
+  bindSwitch('adShiftRow', 'adShift', drawAuctionDate);
+  ['input', 'change'].forEach(ev_ => $('#adDate').addEventListener(ev_, drawAuctionDate));
+  $('#fcSave').addEventListener('click', saveForeclose);
+  ['fcAmt', 'fcFee', 'fcDate'].forEach(id => { $('#' + id).addEventListener('input', drawForeclose); $('#' + id).addEventListener('change', drawForeclose); });
 
   $('#emojiGrid').innerHTML = EMOJIS.map(e => `<button type="button" class="emoji-btn" data-e="${e}" aria-label="Icon ${e}">${e3d(e)}</button>`).join('');
   $('#emojiGrid').addEventListener('click', e => { const b = e.target.closest('.emoji-btn'); if(!b) return; pickedEmoji = pickedEmoji === b.dataset.e ? '' : b.dataset.e; drawCatPreview(true); });

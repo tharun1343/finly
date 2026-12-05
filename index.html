@@ -578,8 +578,11 @@
 <div class="sheet-overlay" id="auctionDateSheet"><div class="sheet">
   <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title">Next auction date</div><div class="sheet-sub" id="adSub">Set the date once the agent announces it.</div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
   <div class="sheet-scroll">
+    <button type="button" class="btn btn-secondary btn-sm" id="adNext" style="margin-bottom:12px">Postpone to next month</button>
     <div class="fgroup" id="adDateG"><label for="adDate">Auction date</label><input id="adDate" type="date"><div class="ferr" id="adErr">Pick a date after the last recorded round.</div></div>
     <div class="fhint" id="adHint"></div>
+    <div class="switch-row" id="adShiftRow" style="margin-top:12px"><div><div class="sr-label">Move the remaining rounds too</div><div class="sr-sub" id="adShiftSub">Every later round follows this new date</div></div><span class="switch on" id="adShift" role="switch" aria-checked="true"></span></div>
+    <div class="calc-box" id="adCalc" style="margin-top:12px;margin-bottom:0"></div>
   </div>
   <div class="sheet-foot"><button class="btn btn-secondary hidden" id="adReset">Use schedule</button><button class="btn btn-primary btn-grow" id="adSave">Save date</button></div>
 </div></div>
@@ -710,6 +713,19 @@
     <div class="rounds-view" id="lpHist" style="margin-bottom:0"></div>
   </div>
   <div class="sheet-foot"><button class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-primary btn-grow" id="lpSave">Record payment</button></div>
+</div></div>
+
+<div class="sheet-overlay" id="foreSheet"><div class="sheet">
+  <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title" id="fcTitle">Foreclose</div><div class="sheet-sub" id="fcSub"></div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
+  <div class="sheet-scroll">
+    <div class="frow">
+      <div class="fgroup" id="fcDateG"><label for="fcDate">Closed on <span class="req">*</span></label><input id="fcDate" type="date"><div class="ferr" id="fcDateErr">Pick a date up to today.</div></div>
+      <div class="fgroup" id="fcAmtG"><label for="fcAmt">Amount paid to close <span class="req">*</span> <button type="button" class="info-i" data-info="The foreclosure amount the bank or lender asked for: usually the principal still outstanding, often less than the EMIs left." aria-label="More info">i</button></label><div class="money-wrap"><input id="fcAmt" type="text" inputmode="decimal" data-money autocomplete="off"></div><div class="ferr">Enter the amount you paid.</div></div>
+    </div>
+    <div class="fgroup" id="fcFeeG"><label for="fcFee">Foreclosure charges <button type="button" class="info-i" data-info="Any foreclosure or prepayment charge and its GST. Leave 0 if there was none." aria-label="More info">i</button></label><div class="money-wrap"><input id="fcFee" type="text" inputmode="decimal" data-money placeholder="0" autocomplete="off"></div><div class="ferr">Enter ₹0 or more.</div></div>
+    <div class="calc-box" id="fcCalc" style="margin-bottom:0"></div>
+  </div>
+  <div class="sheet-foot"><button class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-primary btn-grow" id="fcSave">Foreclose</button></div>
 </div></div>
 
 <div class="sheet-overlay" id="lateSheet"><div class="sheet">
