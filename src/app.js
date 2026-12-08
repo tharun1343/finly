@@ -470,7 +470,8 @@ let queueFabCheck = () => {};
 function fabCheck(goingDown){
   const f = $('#fab'); if(!f || f.classList.contains('fab-hidden')) return;
   const r = fabRect(f), pad = 8;
-  const covers = $$('.screen.active [data-act], .screen.active [data-export]').some(b => { const q = b.getBoundingClientRect();
+  // on tablets the + sits beside the tab bar, never on top of a card
+  const covers = innerWidth < 700 && $$('.screen.active [data-act], .screen.active [data-export]').some(b => { const q = b.getBoundingClientRect();
     return q.width && q.right > r.left - pad && q.left < r.right + pad && q.bottom > r.top - pad && q.top < r.bottom + pad; });
   f.classList.toggle('fab-away', goingDown || covers);
 }

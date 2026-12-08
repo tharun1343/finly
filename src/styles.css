@@ -1034,3 +1034,62 @@ body.auth-mode .nav-shield{ display:none; }
 .coach-foot{ display:flex; align-items:center; gap:10px; margin-top:10px; }
 .coach-count{ flex:1; font-size:var(--t-xs); color:var(--text-faint); font-variant-numeric:tabular-nums; }
 .coach-foot .link-btn{ color:var(--text-dim); }
+
+/* ================================================================
+   TABLET (iPad etc., web / home-screen app): use the full width.
+   Phones (< 700 px wide) are untouched by everything below.
+================================================================ */
+@media (min-width: 700px){
+  /* sign-in: the backdrop fills the screen, the form stays a comfortable width, centred */
+  .auth{ max-width:none; display:flex; flex-direction:column; justify-content:center; padding-left:28px; padding-right:28px; }
+  .auth-screen{ width:100%; max-width:480px; margin:0 auto; }
+  .phone{ max-width:1100px; padding-left:28px; padding-right:28px; padding-bottom:calc(120px + var(--sab)); }
+  .brand-text .name{ max-width:320px; }
+
+  /* summary tiles sit side by side in one row */
+  .hero-stats{ grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+  :root:not([data-text="sm"]) #saveTile, #othersTile{ grid-column:auto; }
+  /* a card's buttons wrap to a second line rather than spill out of a narrow column */
+  .item-card .actions{ flex-wrap:wrap; justify-content:flex-end; flex-shrink:1; max-width:100%; row-gap:8px; }
+
+  /* lists become grids: 2 columns in portrait, 3 in landscape */
+  .card-list{ display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:14px; align-items:start; }
+  .card-list > .req-head, .card-list > .empty, .card-list > .skel-wrap, .card-list > :not(.item-card):not(.req-card){ grid-column:1 / -1; }
+  .card-list > .req-card{ margin-bottom:0; }
+  .item-card.leaving{ margin-top:0; }
+  #chitList{ display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:14px; align-items:start; }
+  #chitList > .chit-card{ margin-bottom:0; }
+  #chitList > :not(.chit-card){ grid-column:1 / -1; }
+  .closed-list{ display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:10px; }
+
+  /* filters don't stretch across the whole screen */
+  #lgFilter, #chitFilter{ max-width:520px; }
+  .wallet-hero, :root:not([data-text="sm"]) .wallet-hero{ grid-template-columns:1fr 1fr; gap:14px; }
+
+  /* stats and profile: two columns that pack tightly (no gaps under short cards) */
+  #screen-stats.active, #screen-profile.active{ column-count:2; column-gap:18px; }
+  #screen-stats > .card, #screen-profile > .card, #screen-profile > .acc{ break-inside:avoid; -webkit-column-break-inside:avoid; display:block; }
+  #screen-profile > .acc{ padding-top:1px; }
+  #screen-stats > .card{ display:block; width:100%; }
+  #screen-stats > .back-btn, #screen-stats > .section-head, #screen-profile > .profile-card, #screen-profile > .logout-btn{ column-span:all; -webkit-column-span:all; }
+  #screen-stats > .back-btn{ display:inline-flex; }
+  #screen-profile > .profile-card{ display:flex; margin-bottom:14px; }
+  #screen-profile > .profile-card + .card.list{ margin-top:0 !important; }
+  #screen-profile > .acc:first-of-type, #screen-profile > .acc{ margin-top:0; margin-bottom:8px; }
+
+  /* bottom bar, + button, toasts and pop-ups */
+  .bottom-nav{ max-width:520px; }
+  /* + sits beside the tab bar, clear of the cards */
+  .fab{ right:auto; left:calc(50% + 260px + 14px); bottom:calc(17px + var(--sab)); }
+  .toast-stack{ max-width:440px; }
+  .sheet{ max-width:600px; border-radius:28px 28px 0 0; }
+  .coach-tip{ max-width:440px; }
+}
+
+/* wide tablets (landscape): summary and its tiles side by side */
+@media (min-width: 1000px){
+  .hero{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr); gap:22px; align-items:center; padding:24px; }
+  .hero-stats{ margin-top:0; grid-template-columns:1fr 1fr; }
+  .hero-value{ font-size:var(--t-hero); }
+  .sheet{ max-width:640px; }
+}
