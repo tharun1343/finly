@@ -1,16 +1,16 @@
 import { $, $$, esc, ICON, T, refreshToday, parseISO, toISO, addDays, addMonths, dayNum, diffDays, fmtDate, fmtShort, fmtMonth, fmtMoney, round2, uid, clone, num, isInt, reduceMotion, ago } from './util.js';
-import { PALETTES, TOKEN_MAP, paletteVars, swatchStyle, palKey, isPitch } from './palettes.js';
+import { PALETTES, CATS, TOKEN_MAP, paletteVars, palKey } from './palettes.js';
+import { debtPath, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
 import { store, commitState, replaceState, onSyncStatus, syncStatus, scheduleSync, runSync, onRemoteChanges, pendingCount, queueFileDelete, clearFileDelete, dueFileDeletes, onAfterSync } from './data.js';
 import { MAX_FILES, prepareFile, putLocal, thumbUrl, openAttachment, openBlob, syncFiles, FileError } from './files.js';
-import { toast, layoutFab, openSheet, closeSheet, confirmBox, setInvalid, showAlert, clearForm, scrollToError, setBusy, bindSwitch, setSwitch, isOn,
+import { toast, openSheet, closeSheet, confirmBox, setInvalid, showAlert, clearForm, scrollToError, setBusy, bindSwitch, setSwitch, isOn,
   moveThumb, bindSeg, moveAllThumbs, openStack, skel, setNum, bindNumeric, enhanceSelect, setSelect, setSelectIcons, makeReminderPicker, remSummary, withTransition, flip, handleBackInOverlays, footShadow, fmtNumInput } from './ui.js';
 import { isNative, APP_VERSION, APK_URL, setBarsStyle, scheduleReminders, notifyPermission, requestNotifyPermission, saveFile, checkForUpdate, openExternal, notifyUpdate, prepareUpdateChannel, testNotification,
-  canInstallUpdates, allowInstallUpdates, downloadAndInstall, pickContact, setLauncherIcon, schedulePlanNotice, saveToGallery,
+  canInstallUpdates, allowInstallUpdates, downloadAndInstall, pickContact, schedulePlanNotice, saveToGallery,
   reliabilityStatus, askBatteryUnrestricted, openAppSettings, openNotificationSettings } from './native.js';
 import { paymentRows, summaryRow, buildCsv, buildPdf } from './export.js';
 import { lendState, lendDue, splitPayment, rateLabel, setLedgerViewer, payCounts, payToConfirm } from './ledger.js';
 import { registerDevice, listDevices, revokeDevice, forgetDevice, deviceId, normPhone, fmtPhone, PHONE_RE, saveProfile as saveRemoteProfile, fetchShares, shareUpsert, shareRespond, shareAddPayment, shareRemove, shareConfirm, shareHide, subscribeLive } from './cloud.js';
-import { logoColors, logoSVG } from './logo.js';
 import { BANK_GROUPS, OTHER_BANK, findBank, bankFromIfsc, shortName, IFSC_RE, maskAcct, bankBadgeHTML, bankColor, lookupIfsc } from './banks.js';
 import { PIN_RE, lookupPin, ageFrom } from './places.js';
 import { E3D, AVATARS, e3dCode } from './e3d-list.js';
@@ -48,8 +48,8 @@ const paidRecently = it => it.kind === 'bill' && !!it.lastPaid && diffDays(T, it
 const paidByOther = it => it.kind === 'bill' && !!it.payer?.name;
 const itemPaid = it => it.kind === 'chit' ? it.paidIn : it.paid;
 const itemRemaining = it => it.status !== 'active' ? 0 : it.kind === 'chit' ? (it.taken ? it.installment * (it.members - it.roundsDone) : 0) : (it.ongoing ? 0 : it.amount * it.tenureLeft);
-const catColor = c => { const cs = PALETTES[palKey(st().settings.palette)].cats, col = cs[((c?.ci ?? 0) % cs.length + cs.length) % cs.length];
-  return st().settings.theme === 'light' ? `color-mix(in srgb, ${col} 68%, #1d2233)` : col; };
+/** One fixed colour per category, the same in every palette, so a category always looks the same in a chart. */
+const catColor = c => { const cs = CATS[st().settings.theme === 'light' ? 'light' : 'dark']; return cs[((c?.ci ?? 0) % cs.length + cs.length) % cs.length]; };
 const subOf = it => it?.subId ? (cat(it.catId)?.subs || []).find(x => x.id === it.subId) : null;
 const catLabel = it => { const c = cat(it.catId), sb = subOf(it); return [c?.name, sb?.name].filter(Boolean).join(' · '); };
 const displayName = () => st().settings.name || user.name || (user.email || '').split('@')[0] || 'there';
@@ -141,61 +141,63 @@ function countTo(el, key, to){
 /** Replaces a list's HTML only when it really changed, so background refreshes never make it blink. */
 function setHTML(el, html){ if(!el || el._html === html) return false; el._html = html; el.innerHTML = html; return true; }
 function enterCls(id){ if(seen.has(id)) return ''; seen.add(id); return 'enter'; }
-function barHTML(id, pct, color){ const from = prevPct[id] ?? 0; prevPct[id] = pct; return `<div class="track"><div class="bar" data-pct="${pct}" style="width:${from}%${color ? ';background:' + color : ''}"></div></div>`; }
+function barHTML(id, pct, color){ const from = prevPct[id] ?? 0; prevPct[id] = pct; return `<div class="track"><div class="bar${pct ? '' : ' zero'}" data-pct="${pct}" style="width:${from}%${color ? ';--c:' + color : ''}"></div></div>`; }
 function flushBars(){
   const apply = () => $$('.bar[data-pct]').forEach(b => { b.style.width = b.dataset.pct + '%'; b.removeAttribute('data-pct'); });
   if(document.hidden) return apply();
   requestAnimationFrame(() => requestAnimationFrame(apply));
 }
 
-function billStatus(it){
-  const d = diffDays(T, it.due);
-  if(d < 0) return { cls:'due', label:'Overdue', urgent:true, text:`Was due ${fmtDate(it.due)} · ${-d} day${d === -1 ? '' : 's'} ago` };
-  if(paidRecently(it)) return { cls:'ok', label:'Paid ' + fmtShort(it.lastPaid), text:`Next due ${fmtDate(it.due)}` };
-  if(d === 0) return { cls:'due', label:'Due today', urgent:true, text:fmtDate(it.due) };
-  if(d === 1) return { cls:'due', label:'Due tomorrow', urgent:true, text:fmtDate(it.due) };
-  if(d <= 7) return { cls:'soon', label:`Due in ${d} days`, text:fmtDate(it.due) };
-  return { cls:'ok', label:'Upcoming', text:`Due ${fmtDate(it.due)}` };
+const H = { nextDue, roundDate, ev };
+/** How far away a date is, in words, and how urgent that makes it. */
+function dueWords(d){
+  if(d < 0) return { cls:'late', text:`${-d} day${d === -1 ? '' : 's'} late` };
+  return d === 0 ? { cls:'soon', text:'Today' } : d === 1 ? { cls:'soon', text:'Tomorrow' } : { cls: d <= 7 ? 'soon' : '', text:`In ${d} days` };
+}
+const perText = n => n === 1 ? 'a month' : n === 3 ? 'a quarter' : n === 12 ? 'a year' : `every ${n} months`;
+/* Home and Ledger cards: tap one to see its full figures and every action, each with its name */
+const openCards = new Set();
+function toggleCard(card){
+  const id = card.dataset.id, open = !openCards.has(id);
+  open ? openCards.add(id) : openCards.delete(id);
+  card.classList.toggle('open', open); card.querySelector('.more-btn').setAttribute('aria-expanded', String(open));
+}
+const tool = (act, icon, label, aria, cls = '') => `<button type="button" class="tool ${cls}" data-act="${act}" aria-label="${esc(aria || label)}">${icon}<span>${label}</span></button>`;
+const fig = (label, value, cls = '') => `<div class="fig"><div class="fig-label">${label}</div><div class="fig-value ${cls}">${value}</div></div>`;
+/** The shared shape of a card: who and how much, one line of progress, and a tray underneath. */
+function cardHTML(it, { i, key = it.id, cls = '', glyph, name, when, amount, per, tags = '', progress, buttons, figs, tools }){
+  const open = openCards.has(it.id);
+  return `<article class="item-card ${cls} ${enterCls(key)} ${open ? 'open' : ''}" data-id="${it.id}" style="--i:${i}">
+    <div class="row-main" data-act="more"><div class="glyph">${glyph}</div>
+      <div class="rm-txt"><div class="ic-name">${esc(name)}</div>${when}</div>
+      <div class="ic-amt"><div class="amt">${amount}</div><div class="per">${per}</div></div></div>
+    <div class="ic-tags">${tags}</div>
+    <div class="row-foot"><div class="rf-prog">${progress}</div>
+      <button type="button" class="round-btn more-btn" data-act="more" aria-expanded="${open}" aria-label="Details and actions for ${esc(name)}">${ICON.chevron}</button>${buttons}</div>
+    <div class="tray"><div><div class="figs">${figs}</div><div class="tools">${tools}</div></div></div>
+  </article>`;
 }
 function billCard(it, i){
-  const c = cat(it.catId), st_ = billStatus(it);
-  const pct = it.ongoing ? 0 : Math.round((it.tenureTotal - it.tenureLeft) / it.tenureTotal * 100);
-  const unit = ev(it) === 1 ? 'months' : 'payments';
-  const middle = it.ongoing
-    ? `<div class="recurring">${ICON.repeat}Repeats every ${ev(it) === 1 ? 'month' : perLabel(ev(it))} · no end date</div>`
-    : `<div class="progress-row"><div class="progress-labels"><span>Tenure <b>${it.tenureLeft} of ${it.tenureTotal} ${unit} left</b></span><span>${pct}%</span></div>${barHTML(it.id, pct)}</div>`;
-  const figs = it.ongoing
-    ? `<div class="fig"><span class="fig-label">Paid so far</span><span class="fig-value">${fmtMoney(it.paid)}</span></div><div class="fig"><span class="fig-label">Last paid</span><span class="fig-value">${it.lastPaid ? fmtShort(it.lastPaid) : '—'}</span></div>`
-    : `<div class="fig"><span class="fig-label">Paid</span><span class="fig-value">${fmtMoney(it.paid)}</span></div><div class="fig"><span class="fig-label">Left</span><span class="fig-value">${fmtMoney(it.amount * it.tenureLeft)}</span></div>`;
-  const recent = paidRecently(it);
-  return `<article class="item-card ${enterCls(it.id)}" data-id="${it.id}" style="--accent:${catColor(c)};--i:${i}">
-    <div class="ic-top"><div class="ic-id"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="ic-name">${esc(it.name)}</div>
-      <div class="ic-meta"><span class="badge ${st_.cls}">${st_.label}</span>${paidByOther(it) ? `<span class="badge payer">${e3d('👥')}${esc(it.payer.name)} pays</span>` : ''}<span class="due-text ${st_.urgent ? 'urgent' : ''}">${st_.text}</span>${bankTagHTML(it)}${clipHTML(it)}</div></div></div>
-      <div class="ic-amt"><div class="amt">${fmtMoney(it.amount)}</div><div class="per">/ ${perLabel(ev(it))}</div></div></div>
-    ${middle}
-    <div class="ic-foot"><div class="figs">${figs}</div><div class="actions">
-      ${paidByOther(it) ? `${it.payer.phone ? `<button type="button" class="round-btn call-btn" data-act="pcall" aria-label="Call ${esc(it.payer.name)}">${ICON.call}</button>` : ''}<button type="button" class="round-btn remind-btn" data-act="premind" aria-label="Send ${esc(it.payer.name)} a reminder">${ICON.bell}</button>` : ''}
-      ${it.ongoing ? '' : `<button class="round-btn ghost" data-act="fclose" aria-label="Foreclose ${esc(it.name)}">${ICON.lock}</button>`}
-      <button class="round-btn ghost" data-act="edit" aria-label="Edit ${esc(it.name)}">${ICON.edit}</button>
-      <button class="pay-btn ${recent ? 'paid' : ''}" data-act="pay" aria-label="${recent ? 'Paid this cycle' : 'Mark as paid'}">${ICON.check}<span>${recent ? 'Paid' : 'Mark as paid'}</span></button></div></div>
-  </article>`;
+  const c = cat(it.catId), d = diffDays(T, it.due), recent = paidRecently(it), w = dueWords(d), other = paidByOther(it), done = it.tenureTotal - it.tenureLeft;
+  return cardHTML(it, { i, cls: d < 0 ? 'late' : '', glyph:glyphHTML(c, it), name:it.name, amount:fmtMoney(it.amount), per:perText(ev(it)),
+    when: recent ? `<div class="ic-when paid"><b>Paid ${fmtShort(it.lastPaid)}</b><span>next ${fmtShort(it.due)}</span></div>` : `<div class="ic-when ${w.cls}"><b>${w.text}</b><span>${fmtShort(it.due)}</span></div>`,
+    tags: `${other ? `<span class="badge soft">${esc(it.payer.name)} pays this</span>` : ''}${bankTagHTML(it)}${clipHTML(it)}`,
+    progress: it.ongoing ? `<div class="rf-l">${ev(it) === 1 ? 'Monthly' : `Every ${perLabel(ev(it))}`}, no end date</div>` : `<div class="rf-l"><b>${done} of ${it.tenureTotal}</b> paid</div>${barHTML(it.id, Math.round(done / it.tenureTotal * 100))}`,
+    buttons: `<button class="pay-btn ${recent ? 'paid' : d > 7 ? 'quiet' : ''}" data-act="pay" aria-label="${recent ? 'Paid this cycle' : `Mark ${esc(it.name)} as paid`}">${ICON.check}<span>${recent ? 'Paid' : 'Mark as paid'}</span></button>`,
+    figs: fig('Paid so far', fmtMoney(it.paid)) + (it.ongoing ? fig('Last paid', it.lastPaid ? fmtShort(it.lastPaid) : 'Not yet')
+      : fig('Still to pay', fmtMoney(it.amount * it.tenureLeft)) + fig('Ends', fmtMonth(addMonths(it.due, (it.tenureLeft - 1) * ev(it), it.anchorDay)))),
+    tools: tool('edit', ICON.edit, 'Edit', `Edit ${it.name}`) + (it.ongoing ? '' : tool('fclose', ICON.lock, 'Foreclose', `Foreclose ${it.name}`))
+      + (other && it.payer.phone ? tool('pcall', ICON.call, 'Call', `Call ${it.payer.name}`, 'call') : '') + (other ? tool('premind', ICON.bell, 'Remind', `Send ${it.payer.name} a reminder`) : '') });
 }
 function chitCompact(it, i){
-  const c = cat('chit'), r = it.roundsDone + 1, due = nextDue(it), d = diffDays(T, due);
-  const pct = Math.round(it.roundsDone / it.members * 100), taken = !!it.taken, urgent = d <= 1;
-  const dueTxt = d < 0 ? `Round ${r} was ${fmtDate(due)}` : d === 0 ? `Round ${r} · today` : d === 1 ? `Round ${r} · tomorrow` : `Round ${r} · ${fmtDate(due)}`;
-  return `<article class="item-card ${enterCls(it.id)}" data-id="${it.id}" style="--accent:${taken ? 'var(--rose)' : catColor(c)};--i:${i}">
-    <div class="ic-top"><div class="ic-id"><div class="glyph" style="--accent:${catColor(c)}">${glyphHTML(c)}</div><div style="min-width:0"><div class="ic-name">${esc(it.name)}</div>
-      <div class="ic-meta">${d < 0 ? '<span class="badge due">Overdue</span>' : ''}<span class="badge ${taken ? 'debt' : 'save'}">${taken ? 'Taken · Debt' : 'Not taken · Savings'}</span><span class="due-text ${urgent ? 'urgent' : ''}">${dueTxt}</span>${clipHTML(it)}</div></div></div>
-      <div class="ic-amt"><div class="amt">${fmtMoney(it.installment)}</div><div class="per">/ round</div></div></div>
-    <div class="progress-row"><div class="progress-labels"><span>Rounds <b>${it.roundsDone} of ${it.members} done</b></span><span>${pct}%</span></div>${barHTML(it.id, pct)}</div>
-    <div class="ic-foot"><div class="figs">
-      <div class="fig"><span class="fig-label">Paid in</span><span class="fig-value">${fmtMoney(it.paidIn)}</span></div>
-      ${taken ? `<div class="fig"><span class="fig-label">Still owe</span><span class="fig-value neg">${fmtMoney(it.installment * (it.members - it.roundsDone))}</span></div>`
-              : `<div class="fig"><span class="fig-label">Commission</span><span class="fig-value pos">+${fmtMoney(it.commission)}</span></div>`}</div>
-      <div class="actions"><button class="round-btn ghost" data-act="hist" aria-label="View all rounds">${ICON.history}</button><button class="round-btn ghost" data-act="date" aria-label="Reschedule round ${r}">${ICON.cal}</button><button class="round-btn ghost" data-act="edit" aria-label="Edit ${esc(it.name)}">${ICON.edit}</button>
-      <button class="pay-btn" data-act="pay" aria-label="Mark round ${r} as paid">${ICON.check}<span>Mark as paid</span></button></div></div>
-  </article>`;
+  const r = it.roundsDone + 1, due = nextDue(it), d = diffDays(T, due), w = dueWords(d), taken = !!it.taken;
+  return cardHTML(it, { i, cls: d < 0 ? 'late' : '', glyph:glyphHTML(cat('chit')), name:it.name, amount:fmtMoney(it.installment), per:'a round',
+    when:`<div class="ic-when ${w.cls}"><b>${w.text}</b><span>${fmtShort(due)}</span></div>`,
+    tags: clipHTML(it),
+    progress: `<div class="rf-l"><b>${it.roundsDone} of ${it.members}</b> rounds</div>${barHTML(it.id, Math.round(it.roundsDone / it.members * 100))}`,
+    buttons: `<button class="pay-btn ${d > 7 ? 'quiet' : ''}" data-act="pay" aria-label="Mark round ${r} of ${esc(it.name)} as paid">${ICON.check}<span>Mark as paid</span></button>`,
+    figs: fig('Paid in', fmtMoney(it.paidIn)) + (taken ? fig('Still owe', fmtMoney(it.installment * (it.members - it.roundsDone)), 'neg') : fig('Commission', '+' + fmtMoney(it.commission), 'pos')) + fig('Status', taken ? 'Pot taken' : 'Saving'),
+    tools: tool('hist', ICON.history, 'Rounds', `View all rounds of ${it.name}`) + tool('date', ICON.cal, 'Reschedule', `Reschedule round ${r}`) + tool('edit', ICON.edit, 'Edit', `Edit ${it.name}`) });
 }
 
 function renderHeader(){
@@ -225,40 +227,100 @@ function renderAvatar(){
   $('#pfAvatar').dataset.kind = kind; $('#hdrAvatar').dataset.kind = kind;
 }
 
+const FLAG = `<svg class="road-flag" viewBox="0 0 44 56" aria-hidden="true"><defs><linearGradient id="fgc" x1="0" y1="0" x2="1" y2=".5"><stop offset="0" stop-color="#7CF0B9"/><stop offset=".45" stop-color="#2FC583"/><stop offset="1" stop-color="#12935B"/></linearGradient><linearGradient id="fgp" x1="0" x2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8E8E98"/></linearGradient></defs>
+  <ellipse cx="11" cy="52.5" rx="10" ry="3" fill="#000" opacity=".4"/><path d="M11 7c8-5 13 4 27-1.500v21C24 32 19 23 11 28Z" fill="#0A6B41" transform="translate(1.500 2)"/><path d="M11 7c8-5 13 4 27-1.500v21C24 32 19 23 11 28Z" fill="url(#fgc)"/><rect x="8" y="3" width="4.600" height="49" rx="2.300" fill="url(#fgp)"/></svg>`;
+/** Debt left, month by month, as steps down to the finish flag. */
+function renderRoad(t){
+  const steps = debtPath(activeItems().filter(i => !paidByOther(i)), H), top = steps[0]?.left || 1;
+  setHTML($('#road'), steps.slice(0, -1).map((x, i) => { const say = i ? `${fmtMoney(x.left)} left after ${fmtMonth(x.key + '-01')}` : `${fmtMoney(x.left)} to pay today`;
+    return `<button type="button" class="step ${i ? '' : 'now'}" style="--h:${Math.max(3, x.left / top * 100).toFixed(1)};--i:${i}" data-info="${say}" aria-label="${say}"></button>`; }).join('')
+    + FLAG);
+  $('#roadFrom').textContent = 'Now';
+  $('#heroSub').innerHTML = `Debt-free by <b>${fmtMonth(t.lastEnd)}</b>`;
+}
+/** The next two weeks: days with money due stand out; tap one to jump to it. */
+function renderUpNext(){
+  const mine = activeItems(), list = mine.map(it => ({ id:it.id, date:nextDue(it), amount: it.kind === 'chit' ? it.installment : it.amount }))
+    .concat(activeLends().filter(lendDue).map(it => ({ id:it.id, date:lendDue(it), amount:lendState(it, lendDue(it)).outstanding })));
+  $('#upNext').classList.toggle('hidden', !list.length);
+  if(!list.length) return;
+  const m = monthSummary(st().items.filter(i => i.kind !== 'lend' && !paidByOther(i)), H), name = parseISO(T).toLocaleDateString('en-IN', { month:'long' });
+  $('#unLeft').innerHTML = m.left ? `<em>${fmtMoney(Math.round(m.left))}</em> left in ${name}` : m.paid ? `${name} is fully paid` : `Nothing due in ${name}`;
+  const late = list.filter(x => dayNum(x.date) < dayNum(T)).sort((a, b) => dayNum(a.date) - dayNum(b.date)), sum = xs => fmtCompact(xs.reduce((t, x) => t + x.amount, 0));
+  setHTML($('#strip'), (late.length ? `<button type="button" class="day due late" data-goto="${late[0].id}" aria-label="${late.length} late, ${sum(late)}"><span>Late</span><b>${late.length}</b><i>${sum(late)}</i></button>` : '')
+    + nextDays(list).map(({ date, i, items }) => { const d = parseISO(date), inner = `<span>${i ? d.toLocaleDateString('en-IN', { weekday:'short' }) : 'Today'}</span><b>${d.getDate()}</b><i>${items.length ? sum(items) : ''}</i>`;
+      return items.length ? `<button type="button" class="day due ${i <= 7 ? 'soon' : ''}" data-goto="${items[0].id}" aria-label="${fmtShort(date)}: ${items.length} due, ${sum(items)}">${inner}</button>` : `<div class="day ${i ? '' : 'today'}">${inner}</div>`; }).join(''));
+}
+function goToCard(id){
+  if(!findItem(id) || findItem(id).kind === 'lend') return openItemFromNotification(id);
+  if(filter !== 'all'){ filter = 'all'; renderHome(); flushBars(); }
+  highlight(`#cardList [data-id="${id}"]`);
+}
 function renderHome(){
-  const t = totals(), inc = st().settings.income;
+  const t = totals(), inc = st().settings.income, act = activeItems(), counts = {}, out = Math.round(t.monthly);
+  document.body.classList.toggle('loading-first', firstLoad());
   countTo($('#heroDebt'), 'debt', t.debt);
-  $('#heroSub').innerHTML = t.debt > 0 && t.lastEnd ? `Debt-free by <b>${fmtMonth(t.lastEnd)}</b> if paid on time` : activeItems().length ? 'No outstanding debt 🎉' : 'Add an EMI or chit to get started';
-  $('#ringFg').style.strokeDashoffset = String(226.19 * (1 - t.repaidPct / 100));
   $('#ringPct').textContent = t.repaidPct + '%';
-  const incEl = $('#msIncome');
-  if(inc == null){ incEl.textContent = '+ Add'; incEl.classList.add('add'); delete lastNum.inc; }
-  else { incEl.classList.remove('add'); countTo(incEl, 'inc', inc); }
-  countTo($('#msOut'), 'out', Math.round(t.monthly));
+  $('#hero').classList.toggle('clear', !t.debt && !firstLoad());
+  if(t.debt) renderRoad(t);
+  else { if(firstLoad()) setHTML($('#road'), `<div class="skel-steps">${[96, 86, 76, 66, 57, 48, 39, 31, 23, 16].map(h => `<span class="skel" style="height:${h}%"></span>`).join('')}</div>`);
+    $('#roadFrom').textContent = ''; $('#heroSub').textContent = act.length ? 'You have no outstanding debt.' : 'Add an EMI or chit to get started.'; }
+  const incEl = $('#msIncome'), leftEl = $('#msLeft');
+  incEl.classList.toggle('add', inc == null);
+  if(inc == null){ incEl.textContent = 'Add yours'; leftEl.textContent = 'Needs income'; leftEl.className = 'ms-value add'; delete lastNum.inc; delete lastNum.left; }
+  else { countTo(incEl, 'inc', inc); leftEl.className = 'ms-value' + (inc < out ? ' neg' : ''); countTo(leftEl, 'left', inc - out); }
+  countTo($('#msOut'), 'out', out);
   countTo($('#msSave'), 'sav', t.savings);
   $('#othersTile').classList.toggle('hidden', !t.othersCount);
-  if(t.othersCount){ countTo($('#msOthers'), 'oth', Math.round(t.othersMonthly)); $('#msOthersFoot').textContent = `${t.othersCount} EMI${t.othersCount > 1 ? 's' : ''} on your name · per month`; }
-  const act = activeItems(), counts = {};
+  if(t.othersCount){ countTo($('#msOthers'), 'oth', Math.round(t.othersMonthly)); $('#msOthersFoot').textContent = `${t.othersCount} EMI${t.othersCount > 1 ? 's' : ''} in your name, each month`; }
+  renderUpNext();
   act.forEach(i => counts[i.catId] = (counts[i.catId] || 0) + 1);
   if(filter === 'others' ? !t.othersCount : filter !== 'all' && !counts[filter]) filter = 'all';
   setHTML($('#chips'), act.length ? `<button class="chip ${filter === 'all' ? 'active' : ''}" data-f="all">All <span class="n">${act.length}</span></button>` +
     st().cats.filter(c => counts[c.id]).map(c => `<button class="chip ${filter === c.id ? 'active' : ''}" data-f="${c.id}">${c.emoji ? e3d(c.emoji, 'chip-3d') : ''}${esc(c.name)} <span class="n">${counts[c.id]}</span></button>`).join('')
     + (t.othersCount ? `<button class="chip ${filter === 'others' ? 'active' : ''}" data-f="others">${e3d('👥', 'chip-3d')}Paid by others <span class="n">${t.othersCount}</span></button>` : '') : '');
-  const list = act.filter(i => filter === 'all' || (filter === 'others' ? paidByOther(i) : i.catId === filter));
-  list.sort(sortMode === 'due' ? (a, b) => dayNum(nextDue(a)) - dayNum(nextDue(b)) : (a, b) => (b.kind === 'chit' ? b.installment : b.amount) - (a.kind === 'chit' ? a.installment : a.amount));
-  $('#activeCount').textContent = list.length ? `(${list.length})` : '';
+  const list = act.filter(i => filter === 'all' || (filter === 'others' ? paidByOther(i) : i.catId === filter)), amt = it => it.kind === 'chit' ? it.installment : it.amount, away = it => diffDays(T, nextDue(it));
+  list.sort(sortMode === 'due' ? (a, b) => dayNum(nextDue(a)) - dayNum(nextDue(b)) : (a, b) => amt(b) - amt(a));
+  $('#activeCount').textContent = list.length || '';
   $('#sortBtn').classList.toggle('hidden', list.length < 2);
-  setHTML($('#cardList'), list.length ? list.map((it, i) => it.kind === 'chit' ? chitCompact(it, i) : billCard(it, i)).join('')
-    : firstLoad() ? skel.cards(2) : `<div class="empty"><div class="em">${e3d('🗂️')}</div><b>Nothing tracked yet</b>Add your EMIs, bills and chit funds to see what's due and when you'll be debt-free.
+  // sorted by date, the list is split by how soon something needs you
+  let n = 0;
+  const cards = xs => xs.map(it => it.kind === 'chit' ? chitCompact(it, n++) : billCard(it, n++)).join('');
+  const groups = sortMode !== 'due' ? [] : [['late', 'Late', it => away(it) < 0], ['soon', 'Next 7 days', it => away(it) >= 0 && away(it) <= 7], ['', 'Later', it => away(it) > 7]].map(([cls, title, f]) => [cls, title, list.filter(f)]).filter(g => g[2].length);
+  const head = ([cls, title, xs]) => { const sum = xs.filter(i => !paidByOther(i)).reduce((t_, it) => t_ + amt(it), 0); return `<div class="grp ${cls}"><b>${title}</b><span>${sum ? fmtMoney(sum) : ''}</span></div>`; };
+  $('#cardList').dataset.groups = groups.length;
+  setHTML($('#cardList'), firstLoad() && !act.length ? skel.cards(3)
+    : list.length ? (groups.length ? groups.map(g => `<section class="grp-col g-${g[0] || 'later'}">${head(g)}${cards(g[2])}</section>`).join('') : cards(list))
+    : `<div class="empty"><div class="em">${e3d('🗂️')}</div><b>Nothing tracked yet</b>Add your EMIs, bills and chit funds to see what's due and when you'll be debt-free.
        <div class="empty-actions"><button class="btn btn-primary btn-sm" data-empty="bill">Add EMI or bill</button><button class="btn btn-secondary btn-sm" data-empty="chit">Add chit fund</button></div></div>`);
 }
 
+function renderMonths(){
+  const mine = st().items.filter(i => i.kind !== 'lend' && !paidByOther(i)), rows = monthByMonth(mine, H), max = Math.max(1, ...rows.map(r => r.value)), now = rows.find(r => r.kind === 'now');
+  const any = rows.some(r => r.value);
+  $('#mbmCard').classList.toggle('hidden', !any); if(!any) return;
+  const low = rows.filter(r => r.kind === 'next').reduce((m, r) => !m || r.value < m.value ? r : m, null);
+  setHTML($('#mbm'), rows.map((r, i) => { const say = `${fmtMonth(r.key + '-01')}: ${fmtMoney(Math.round(r.value))} ${r.kind === 'past' ? 'paid' : 'planned'}`;
+    return `<button type="button" class="mb ${r.kind}" style="--h:${(r.value / max * 100).toFixed(1)};--i:${i}" data-info="${say}" aria-label="${say}">${r === now || (r === low && low.value < now.value * .97) ? `<span class="cap">${fmtCompact(r.value)}</span>` : ''}<span class="col"></span></button>`; }).join(''));
+  setHTML($('#mbmX'), rows.map(r => `<span class="${r === now ? 'on' : ''}">${parseISO(r.key + '-01').toLocaleDateString('en-IN', { month:'short' }).slice(0, 3)}</span>`).join(''));
+  // when it next gets lighter, and what makes it so
+  const ends = endings(activeItems().filter(i => !paidByOther(i)), H), key = ends[0]?.end.slice(0, 7), next = ends.filter(x => x.end.slice(0, 7) === key), names = next.map(x => `<b>${esc(x.it.name)}</b>`);
+  $('#mbmNote').innerHTML = next.length ? `${e3d('🌱')}<span>From ${fmtMonth(shiftMonth(key, 1) + '-01')} you pay <b>${fmtMoney(Math.round(next.reduce((t, x) => t + x.frees, 0)))}</b> less each month: ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) + ' will be finished' : names[0] + ' will be finished'}.</span>`
+    : `${e3d('📅')}<span>These have no end date, so the plan stays level.</span>`;
+}
+function renderEndings(){
+  const list = endings(activeItems(), H);
+  $('#endsCard').classList.toggle('hidden', !list.length);
+  setHTML($('#endsList'), list.map(({ it, end, togo, pct, frees }) => `<div class="end-row"><div class="glyph">${glyphHTML(cat(it.catId), it)}</div><div class="er-n">${esc(it.name)}</div><div class="er-d">${fmtMonth(end)}</div>
+    <div class="er-s">${barHTML('end_' + it.id, pct)}<span>${togo} to go</span>${paidByOther(it) ? '' : `<em>frees ${fmtCompact(frees)}</em>`}</div></div>`).join(''));
+}
 function renderStats(){
   const t = totals();
+  renderMonths(); renderEndings();
   const rows = st().cats.map(c => ({ c, v: t.byCat[c.id] || 0 })).filter(r => r.v > 0).sort((a, b) => b.v - a.v);
   const total = rows.reduce((s, r) => s + r.v, 0), max = Math.max(1, ...rows.map(r => r.v));
   $('#outflowBar').innerHTML = rows.length ? rows.map(r => `<div class="bar-row"><div class="bar-row-top"><div class="bl"><span class="sw" style="background:${catColor(r.c)}"></span>${esc(r.c.name)}</div><div class="bv">${fmtMoney(Math.round(r.v))}</div></div>
-      <div class="track" style="height:9px"><div class="bar" data-pct="${Math.round(r.v / max * 100)}" style="width:0;background:${catColor(r.c)}"></div></div></div>`).join('')
+      <div class="track"><div class="bar" data-pct="${Math.round(r.v / max * 100)}" style="width:0;--c:${catColor(r.c)}"></div></div></div>`).join('')
     : '<div class="empty" style="padding:20px">Nothing to chart yet.</div>';
   let acc = 0;
   const stops = rows.map(r => { const a = acc / total * 100; acc += r.v; return `${catColor(r.c)} ${a.toFixed(2)}% ${(acc / total * 100).toFixed(2)}%`; }).join(', ');
@@ -271,19 +333,19 @@ function renderStats(){
       : it.kind === 'chit' ? `${fmtMoney(paid)} in · ${it.taken ? fmtMoney(rem) + ' owed' : '+' + fmtMoney(it.commission) + ' commission'}`
       : it.ongoing ? `${fmtMoney(paid)} paid · ongoing` : `${fmtMoney(paid)} paid · ${fmtMoney(rem)} left`;
     const subFull = sub + (it.lateFees ? ` · ${fmtMoney(it.lateFees)} late fees` : '');
-    return `<div class="by-row" style="--accent:${catColor(c)};--i:${i}"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="by-name">${esc(it.name)}</div><div class="by-sub">${subFull}</div>${it.ongoing ? '' : barHTML('by_' + it.id, pct, catColor(c))}</div>
+    return `<div class="by-row" style="--accent:${catColor(c)};--i:${i}"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="by-name">${esc(it.name)}</div><div class="by-sub">${subFull}</div>${it.ongoing ? '' : barHTML('by_' + it.id, pct)}</div>
       <button class="mini-btn" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}</button></div>`; }).join('')
     : `<div class="empty" style="padding:20px">${byView === 'active' ? 'No active commitments.' : 'Finished EMIs and chits show up here.'}</div>`;
   const ds = t.debt + t.savings, dp = ds ? Math.round(t.debt / ds * 100) : 0;
-  $('#splitBar').innerHTML = ds ? `<div class="split-seg" style="width:${dp}%;background:var(--rose)">${dp >= 12 ? dp + '%' : ''}</div><div class="split-seg" style="width:${100 - dp}%;background:var(--gold)">${100 - dp >= 12 ? (100 - dp) + '%' : ''}</div>` : '';
-  $('#splitLegend').innerHTML = `<span class="lg"><span class="sw" style="background:var(--rose)"></span>Debt · ${fmtMoney(t.debt)}</span><span class="lg"><span class="sw" style="background:var(--gold)"></span>Savings · ${fmtMoney(t.savings)}</span>`;
+  $('#splitBar').innerHTML = ds ? `<div class="split-seg" style="width:${dp}%">${dp >= 12 ? dp + '%' : ''}</div><div class="split-seg" style="width:${100 - dp}%;--c:var(--good)">${100 - dp >= 12 ? (100 - dp) + '%' : ''}</div>` : '';
+  $('#splitLegend').innerHTML = `<span class="lg"><span class="sw" style="background:var(--rose)"></span>Debt · ${fmtMoney(t.debt)}</span><span class="lg"><span class="sw" style="background:var(--good)"></span>Savings · ${fmtMoney(t.savings)}</span>`;
   const inc = st().settings.income, ob = Math.round(t.monthly);
   if(inc == null){
     $('#incomeBars').innerHTML = `<div class="card-sub" style="margin-bottom:10px">Add your monthly income to see what's left after commitments.</div><button class="btn btn-secondary btn-sm" data-income>Add income</button>`;
   } else {
     const mx = Math.max(inc, ob, 1);
-    $('#incomeBars').innerHTML = `<div class="bar-row"><div class="bar-row-top"><div class="bl"><span class="sw" style="background:var(--primary)"></span>Income</div><div class="bv">${fmtMoney(inc)}</div></div><div class="track" style="height:9px"><div class="bar" data-pct="${Math.round(inc / mx * 100)}" style="width:0;background:var(--primary)"></div></div></div>
-      <div class="bar-row"><div class="bar-row-top"><div class="bl"><span class="sw" style="background:var(--rose)"></span>Obligations</div><div class="bv">${fmtMoney(ob)}</div></div><div class="track" style="height:9px"><div class="bar" data-pct="${Math.round(ob / mx * 100)}" style="width:0;background:var(--rose)"></div></div></div>
+    $('#incomeBars').innerHTML = `<div class="bar-row"><div class="bar-row-top"><div class="bl">Income</div><div class="bv">${fmtMoney(inc)}</div></div><div class="track"><div class="bar" data-pct="${Math.round(inc / mx * 100)}" style="width:0"></div></div></div>
+      <div class="bar-row"><div class="bar-row-top"><div class="bl">Obligations</div><div class="bv">${fmtMoney(ob)}</div></div><div class="track"><div class="bar" data-pct="${Math.round(ob / mx * 100)}" style="width:0;--c:var(--rose)"></div></div></div>
       <div class="card-sub" style="margin-top:10px">${inc >= ob ? `${fmtMoney(inc - ob)} left each month after commitments` : `Commitments exceed income by ${fmtMoney(ob - inc)}`}</div>`;
   }
 }
@@ -297,48 +359,47 @@ function toggleChit(card){
   open ? set.add(id) : set.delete(id);
   try{ localStorage.setItem(CHIT_OPEN_KEY, JSON.stringify([...set])); }catch{ /* full */ }
   card.classList.toggle('expanded', open);
-  card.querySelector('.chit-more').classList.toggle('open', open);
-  const t = card.querySelector('.chit-toggle'); t.setAttribute('aria-expanded', String(open)); t.querySelector('span').textContent = open ? 'Hide details' : 'Show details';
+  card.querySelector('.more-btn').setAttribute('aria-expanded', String(open));
+}
+/** One hole per round, one peg per round paid; the pot marks the round you took it. */
+function pegsHTML(it, late){
+  const n = it.members; if(n > 40) return `<div class="progress-row" style="margin:15px 0 14px"><div class="rf-l"><b>${it.roundsDone} of ${n}</b> rounds</div>${barHTML('w_' + it.id, Math.round(it.roundsDone / n * 100))}</div>`;
+  const cols = n <= 10 ? Math.max(n, 6) : n <= 12 ? n : 10;
+  return `<div class="pegs" style="--cols:${cols}" role="img" aria-label="${it.roundsDone} of ${n} rounds done">` + Array.from({ length:n }, (_, k) => { const r = k + 1, took = it.taken?.round === r;
+    return `<span class="peg ${took ? 'took' : r <= it.roundsDone ? 'done' : r === it.roundsDone + 1 ? 'next' + (late ? ' late' : '') : ''}">${took ? e3d('💰') : r}</span>`; }).join('') + '</div>';
 }
 function chitDetail(it, i){
-  const c = cat('chit'), r = it.roundsDone + 1, due = nextDue(it), taken = !!it.taken, left = it.members - it.roundsDone;
-  const meta = `${fmtMoney(it.pot)} · ${it.members} people · every ${it.interval === 1 ? 'month' : it.interval + ' months'}${it.agent ? ' · Agent ' + esc(it.agent) : ''}`;
-  const dateBtn = `<button class="m-edit" data-act="date">${ICON.edit}Reschedule</button>`;
+  const r = it.roundsDone + 1, due = nextDue(it), d = diffDays(T, due), w = dueWords(d), taken = !!it.taken, left = it.members - it.roundsDone, open = chitOpen(it.id);
+  const meta = `${fmtMoney(it.pot)} pot, ${it.members} people, every ${it.interval === 1 ? 'month' : it.interval + ' months'}${it.agent ? `<br>Agent ${esc(it.agent)}` : ''}`;
+  const box = (label, value, sub, cls = '') => `<div class="metric"><div class="fig-label">${label}</div><div class="fig-value ${cls}">${value}</div><div class="fig-sub">${sub}</div></div>`;
   let metrics, note;
   if(taken){
     const owe = it.installment * left, net = it.taken.received - (it.paidIn + owe);
-    metrics = `<div class="metric"><div class="fig-label">Received</div><div class="fig-value">${fmtMoney(it.taken.received)}</div><div class="fig-sub">Round ${it.taken.round} · bid ${fmtMoney(it.taken.bid)}</div></div>
-      <div class="metric"><div class="fig-label">Still owe</div><div class="fig-value neg">${fmtMoney(owe)}</div><div class="fig-sub">${left} round${left === 1 ? '' : 's'} × ${fmtMoney(it.installment)}</div></div>
-      <div class="metric"><div class="fig-label">Next due${announced(it) ? ' · announced' : ''}</div><div class="fig-value">${fmtDate(due)}</div><div class="fig-sub">Round ${r} of ${it.members}</div>${dateBtn}</div>
-      <div class="metric"><div class="fig-label">${net >= 0 ? 'Projected gain' : 'Projected cost'}</div><div class="fig-value ${net >= 0 ? 'pos' : 'neg'}">${fmtMoney(Math.abs(net))}</div><div class="fig-sub">${it.commission ? `Incl. +${fmtMoney(it.commission)} commission` : 'Received − total you\'ll pay'}</div></div>`;
+    metrics = box('Received', fmtMoney(it.taken.received), `Round ${it.taken.round}, bid ${fmtMoney(it.taken.bid)}`) + box('Still owe', fmtMoney(owe), `${left} round${left === 1 ? '' : 's'} × ${fmtMoney(it.installment)}`, 'neg')
+      + box('Paid in', fmtMoney(it.paidIn), `${it.roundsDone} round${it.roundsDone === 1 ? '' : 's'}`) + box(net >= 0 ? 'Projected gain' : 'Projected cost', fmtMoney(Math.abs(net)), it.commission ? `With +${fmtMoney(it.commission)} commission` : 'Received less total paid', net >= 0 ? 'pos' : 'neg');
     note = `You took the pot in round ${it.taken.round} with a bid of ${fmtMoney(it.taken.bid)}. You now pay the full ${fmtMoney(it.installment)} every round until it ends — counted as debt.${it.commission ? ` Before that you earned ${fmtMoney(it.commission)} in commission.` : ''}`;
   } else {
-    metrics = `<div class="metric"><div class="fig-label">Paid in</div><div class="fig-value">${fmtMoney(it.paidIn)}</div><div class="fig-sub">${it.roundsDone} round${it.roundsDone === 1 ? '' : 's'}</div></div>
-      <div class="metric"><div class="fig-label">Commission so far</div><div class="fig-value pos">+${fmtMoney(it.commission)}</div><div class="fig-sub">Your share of winning bids</div></div>
-      <div class="metric"><div class="fig-label">Next auction${announced(it) ? ' · announced' : ''}</div><div class="fig-value">${fmtDate(due)}</div><div class="fig-sub">Round ${r} of ${it.members}</div>${dateBtn}</div>
-      <div class="metric"><div class="fig-label">Still waiting</div><div class="fig-value">${it.members - it.roundsDone}</div><div class="fig-sub">people incl. you</div></div>`;
+    metrics = box('Paid in', fmtMoney(it.paidIn), `${it.roundsDone} round${it.roundsDone === 1 ? '' : 's'}`) + box('Commission so far', '+' + fmtMoney(it.commission), 'Your share of winning bids', 'pos')
+      + box('Average commission', fmtMoney(it.roundsDone ? Math.round(it.commission / it.roundsDone) : 0), 'a round') + box('Still waiting', String(left), 'people incl. you');
     note = `You haven't taken the pot yet. Each round you get a share of the winning bid, so you pay less — counted as savings until you take it.`;
   }
-  return `<article class="chit-card ${enterCls('w_' + it.id)} ${chitOpen(it.id) ? 'expanded' : ''}" data-id="${it.id}" data-state="${taken ? 'taken' : 'saving'}" style="--i:${i}">
-    <div class="chit-head"><div style="min-width:0"><div class="chit-name">${c?.emoji ? e3d(c.emoji, 'name-3d') : ''}${esc(it.name)} <button type="button" class="info-i" data-info="${esc(note)}" aria-label="What this means">i</button> ${clipHTML(it)}</div><div class="chit-meta">${meta}</div></div>
+  return `<article class="chit-card ${enterCls('w_' + it.id)} ${open ? 'expanded' : ''}" data-id="${it.id}" data-state="${taken ? 'taken' : 'saving'}" style="--i:${i}">
+    <div class="chit-head"><div style="min-width:0"><div class="chit-name">${esc(it.name)} <button type="button" class="info-i" data-info="${esc(note)}" aria-label="What this means">i</button></div><div class="chit-meta">${meta}</div>${clipHTML(it)}</div>
       <span class="status-pill ${taken ? 'debt' : 'save'}">${taken ? 'Debt' : 'Savings'}</span></div>
-    <div class="progress-row"><div class="progress-labels"><span>Rounds <b>${it.roundsDone} of ${it.members}</b></span><span>${Math.round(it.roundsDone / it.members * 100)}%</span></div>${barHTML('w_' + it.id, Math.round(it.roundsDone / it.members * 100))}</div>
-    <button type="button" class="chit-toggle" data-act="ctoggle" aria-expanded="${chitOpen(it.id)}"><span>${chitOpen(it.id) ? 'Hide details' : 'Show details'}</span>${ICON.chevron}</button>
-    <div class="chit-more ${chitOpen(it.id) ? 'open' : ''}"><div><div class="metric-grid">${metrics}</div></div></div>
-    <div class="chit-actions">
-      <button class="btn btn-primary btn-grow nowrap" data-act="pay" aria-label="Mark round ${r} as paid">${ICON.check}Mark as paid</button>
-      <button class="round-btn ghost" data-act="edit" aria-label="Edit">${ICON.edit}</button>
-      <button class="round-btn ghost" data-act="hist" aria-label="View all rounds">${ICON.history}</button>
-      <button class="round-btn ghost" data-act="date" aria-label="Reschedule round ${r}">${ICON.cal}</button>
-      <button class="round-btn ghost" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}</button></div>
+    ${pegsHTML(it, d < 0)}
+    <div class="chit-next"><div><div class="cn-l">Round ${r} of ${it.members}${announced(it) ? ', date announced' : ''}</div><div class="cn-d">${fmtDate(due)}</div><div class="cn-w ${w.cls}">${w.text}</div></div><div class="cn-a"><b>${fmtMoney(it.installment)}</b><small>${taken ? 'full amount' : 'less commission'}</small></div></div>
+    <div class="chit-actions"><button class="btn ${d > 7 ? 'btn-secondary' : 'btn-primary'} btn-grow nowrap" data-act="pay" aria-label="Mark round ${r} as paid">${ICON.check}Mark as paid</button>
+      <button type="button" class="round-btn more-btn" data-act="ctoggle" aria-expanded="${open}" aria-label="Details of ${esc(it.name)}">${ICON.chevron}</button></div>
+    <div class="tray chit-more"><div><div class="metric-grid" style="padding-top:14px;margin:0">${metrics}</div></div></div>
+    <div class="tools">${tool('edit', ICON.edit, 'Edit', `Edit ${it.name}`)}${tool('hist', ICON.history, 'Rounds', 'View all rounds')}${tool('date', ICON.cal, 'Reschedule', `Reschedule round ${r}`)}<button type="button" class="tool" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}<span>Export</span></button></div>
   </article>`;
 }
 
 function renderWallet(){
   const t = totals();
   countTo($('#whSave'), 'wsave', t.savings); countTo($('#whDebt'), 'wdebt', t.chitDebt);
-  $('#whSaveFoot').textContent = `${t.savingCount} not taken · +${fmtMoney(t.savingComm)} commission`;
-  $('#whDebtFoot').textContent = `${t.takenCount} taken · full amount each round`;
+  $('#whSaveFoot').textContent = `${t.savingCount} running, +${fmtMoney(t.savingComm)} commission`;
+  $('#whDebtFoot').textContent = t.takenCount ? `${t.takenCount} taken, still paying` : 'No pot taken';
   const all = activeItems().filter(i => i.kind === 'chit'), saving = all.filter(i => !i.taken), debt = all.filter(i => i.taken);
   $('#cfAll').textContent = all.length || ''; $('#cfSave').textContent = saving.length || ''; $('#cfDebt').textContent = debt.length || '';
   const chits = chitFilter === 'save' ? saving : chitFilter === 'debt' ? debt : all;
@@ -355,9 +416,11 @@ function renderWallet(){
     : '<div class="empty" style="padding:22px">Completed EMIs and chits move here automatically.</div>');
 }
 
+/** Each choice is a small preview: a card and a button in those colours. */
 function swatchesHTML(selected){
   const theme = st().settings.theme; selected = palKey(selected);
-  return Object.entries(PALETTES).map(([k, p], i) => `<button class="swatch ${selected === k ? 'sel' : ''}" data-pal="${k}" style="${swatchStyle(k, theme)};--i:${i}" aria-label="${esc(p.name)} colours" aria-pressed="${selected === k}"><span class="sw-check">${ICON.check}</span></button>`).join('');
+  return Object.entries(PALETTES).map(([k, p]) => { const v = p[theme], on = selected === k, [p1, p2] = theme === 'light' ? [v.accent2, v.primary] : [v.primary, v.accent2];
+    return `<button type="button" class="pal ${on ? 'sel' : ''}" data-pal="${k}" aria-pressed="${on}"><span class="pv" style="--p:${p1};--p2:${p2};--s:${v.bgElev};--b:${v.bg}"><i class="c"></i><i class="k"></i><span class="sw-check">${ICON.check}</span></span><span>${esc(p.name)}</span></button>`; }).join('');
 }
 function renderProfile(){
   renderBanks();
@@ -400,15 +463,15 @@ function onSyncChange(sx){
   const fl = firstLoad();
   if(fl !== wasFirstLoad){ wasFirstLoad = fl; renderHome(); renderWallet(); renderLedger(); flushBars(); }
 }
-function render(){ renderHeader(); renderHome(); renderStats(); renderLedger(); renderWallet(); renderProfile(); renderBell(); renderSync(); flushBars(); queueFabCheck(); }
+function render(){ renderHeader(); renderHome(); renderStats(); renderLedger(); renderWallet(); renderProfile(); renderBell(); renderSync(); flushBars(); }
 
 export function applySettings(){
   const s = st().settings, root = document.documentElement, v = paletteVars(s.palette, s.theme);
-  root.dataset.theme = s.theme; root.dataset.text = s.text; root.dataset.pitch = isPitch(s.palette) ? '1' : '0';
+  root.dataset.theme = s.theme; root.dataset.text = s.text;
   Object.entries(TOKEN_MAP).forEach(([k, css]) => root.style.setProperty(css, v[k]));
   $('meta[name="theme-color"]')?.setAttribute('content', v.bg);
   setBarsStyle(s.theme);
-  paintLogos();
+  try{ localStorage.setItem('finly-boot-bg', v.bg); }catch{ /* full */ }   // the loading screen starts in the same colour next time
   setSwitch('themeSwitch', s.theme === 'dark');
   root.dataset.bold = s.bold ? '1' : '0'; setSwitch('boldSwitch', !!s.bold);
   setSwitch('alertsSwitch', s.alertsOn);
@@ -429,9 +492,8 @@ function go(p){
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === navPage()));
   moveNavInd();
   const hasFab = p === 'home' || p === 'wallet' || p === 'ledger';
-  $('#fab').classList.toggle('fab-hidden', !hasFab); $('#fab').classList.remove('fab-away');
+  $('#fab').classList.toggle('fab-hidden', !hasFab);
   $('#app').classList.toggle('has-fab', hasFab);
-  setTimeout(queueFabCheck, 450);
   window.scrollTo({ top:0, behavior: reduceMotion() ? 'auto' : 'smooth' });
   requestAnimationFrame(moveAllThumbs);
 }
@@ -461,27 +523,13 @@ function animateOut(id){
 }
 function flashCard(id){ $$(`[data-id="${id}"]`).forEach(el => { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }); }
 
-/** Where the + button rests (ignoring its hide animation), lifted above any toasts. */
-function fabRect(f){
-  const lift = parseFloat(String(f.style.translate || '').split(' ')[1]) || 0, top = f.offsetTop + lift;
-  return { left:f.offsetLeft, right:f.offsetLeft + f.offsetWidth, top, bottom: top + f.offsetHeight };
-}
-let queueFabCheck = () => {};
-function fabCheck(goingDown){
-  const f = $('#fab'); if(!f || f.classList.contains('fab-hidden')) return;
-  const r = fabRect(f), pad = 8;
-  // on tablets the + sits beside the tab bar, never on top of a card
-  const covers = innerWidth < 700 && $$('.screen.active [data-act], .screen.active [data-export]').some(b => { const q = b.getBoundingClientRect();
-    return q.width && q.right > r.left - pad && q.left < r.right + pad && q.bottom > r.top - pad && q.top < r.bottom + pad; });
-  f.classList.toggle('fab-away', goingDown || covers);
-}
-
 function onCardAction(e){
   const ex = e.target.closest('[data-export]'); if(ex) return openExport(ex.dataset.export);
   const btn = e.target.closest('[data-act]'); if(!btn) return;
   const card = btn.closest('[data-id]'); const it = findItem(card.dataset.id); if(!it) return;
   const act = btn.dataset.act;
   if(act === 'edit') return it.kind === 'chit' ? openChitSheet(it) : openBillSheet(it);
+  if(act === 'more') return toggleCard(card);
   if(act === 'hist') return openChitRounds(it);
   if(act === 'fclose') return openForeclose(it);
   if(act === 'ctoggle') return toggleChit(card);
@@ -1055,7 +1103,7 @@ function drawAuctionDate(){
   const after = shift ? { ...it, anchorRound:r, anchorDate:v } : it, rows = [];
   for(let k = r; k <= Math.min(it.members, r + 2); k++) rows.push([k, k === r && !shift ? was : roundDate(it, k), k === r ? v : roundDate(after, k)]);
   $('#adCalc').innerHTML = rows.map(([k, a, b]) => `<div class="calc-line"><span>Round ${k}</span><b>${a === b ? fmtDate(b) : `${fmtShort(a)} → ${fmtDate(b)}`}</b></div>`).join('')
-    + (it.members > r + 2 ? `<div class="calc-line total"><span>Last round (${it.members})</span><b>${fmtShort(roundDate(it, it.members))} → ${fmtDate(roundDate(after, it.members))}</b></div>` : '');
+    + (it.members > r + 2 ? `<div class="calc-line total"><span>Last round (${it.members})</span><b>${((a, b) => a === b ? fmtDate(b) : `${fmtShort(a)} → ${fmtDate(b)}`)(roundDate(it, it.members), roundDate(after, it.members))}</b></div>` : '');
   footShadow($('#auctionDateSheet'));
 }
 function saveAuctionDate(){
@@ -1343,20 +1391,17 @@ function drawCoach(){
   });
 }
 /* ---------- what's new tour: after an update, point at each new feature once ---------- */
-const TOUR_VERSION = '2.2';
+const TOUR_VERSION = '3.0';
 const TOUR_STEPS = [
-  { title:'Finly 2.2 is here', text:'Reminders are more reliable, and shared ledger entries now work the way you\'d expect. Here\'s what changed.' },
-  { page:'ledger', sel:'#screen-ledger .wallet-hero', title:'Payments need an OK', text:'On a shared entry, tapping Given or Received moves it to Settled with "Not accepted yet" until the other person accepts.' },
-  { page:'ledger', sel:'#lgList', title:'Accept their payments', text:'When the other person records a payment, it shows here under Requests. Tap Accept, or Not received.' },
-  { page:'ledger', sel:'#lgClosedHead', title:'Delete only removes yours', text:'Deleting a shared entry removes it from your ledger only. The other person keeps their copy.' },
-  { page:'wallet', sel:'#fab', title:'Pick the agent\'s round', text:'When you add a chit, choose which round the agent takes. Round 1 is the default; every other round is auctioned.' },
-  { page:'profile', sel:'#testNotifRow', title:'Reminders with Finly closed', text:'Reminders now use their own alarm and come back after a restart. Tap Send a test, close Finly, and it still arrives.' }
+  { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish.' },
+  { page:'home', sel:'#upNext', title:'New: the next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
+  { page:'home', sel:'#cardList .more-btn', title:'More under the arrow', text:'Tap it for Edit, Foreclose, Call, and how much is paid and left.' }
 ];
 let tour = null;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');
 function maybeStartTour(tries = 0){
   if(localStorage.getItem('finly-tour') === TOUR_VERSION) return;
-  if(!st().items.length && !localStorage.getItem('finly-whatsnew-2')){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
+  if(!st().items.length){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
   if(needsWhatsapp() || coachStep) return;
   if(openStack.length){ if(tries < 40) setTimeout(() => maybeStartTour(tries + 1), 1000); return; }
   localStorage.setItem('finly-tour', TOUR_VERSION);
@@ -1369,8 +1414,7 @@ function drawTour(){
     const st_ = TOUR_STEPS[tour.i];
     if(st_.page && page !== st_.page){ c.classList.add('hidden'); go(st_.page); setTimeout(drawTour, 480); return; }
     const t = st_.sel ? $(st_.sel) : null;
-    if(st_.sel && !shown(t)){ tour.i++; continue; }
-    if(t?.id === 'fab') t.classList.remove('fab-away');   // feature not on screen for this person: skip that step
+    if(st_.sel && !shown(t)){ tour.i++; continue; }   // feature not on screen for this person: skip that step
     c.classList.remove('hidden'); c.classList.add('tour');
     $('#coachFoot').classList.remove('hidden');
     $('#coachTitle').textContent = st_.title; $('#coachText').textContent = st_.text;
@@ -1409,23 +1453,7 @@ function onCoachClick(e){
 function afterWhatsappSaved(){
   if(needsWhatsapp()) return;
   if(coachStep){ coachStep = 0; drawCoach(); toast({ type:'success', title:'WhatsApp number saved', body:'Thanks! You\'re all set for Finly 2.0.' }); }
-  setTimeout(() => { maybeWhatsNew(); setTimeout(() => maybeStartTour(), 900); }, 900);
-}
-
-/* ---------- what's new (once, for people updating from 1.x) ---------- */
-const WN_KEY = 'finly-whatsnew-2';
-function maybeWhatsNew(){
-  if(localStorage.getItem(WN_KEY) || needsWhatsapp() || openStack.length) return;
-  localStorage.setItem(WN_KEY, '1');
-  if(!st().items.length) return;   // brand-new account: nothing to catch up on
-  const f = [['📥', 'Updates inside the app', 'Update now downloads with a progress bar and installs right here.'],
-    ['👥', 'Contacts in Ledger', 'Choose a contact for each person. If they use Finly too, the entry appears in their ledger once they accept.'],
-    ['🗓️', 'Monthly plan image', 'On the last day of each month at 9 PM, get next month\'s dues as one image to share on WhatsApp.'],
-    ['📲', 'Devices', 'See every phone signed in to your account, and remove any you don\'t recognise.'],
-    ['🎨', 'Icon follows your colours', 'The app icon now matches the colour palette you pick.'],
-    ['📊', 'Outflow breakdown', 'Tap Outflow on Home to see each category\'s monthly amounts.']];
-  $('#wnList').innerHTML = f.map(([e, t, d]) => `<div class="wn-row"><span class="wn-ic">${e3d(e)}</span><span><b>${t}</b><small>${d}</small></span></div>`).join('');
-  openSheet('whatsNewSheet');
+  setTimeout(() => maybeStartTour(), 1800);
 }
 
 /* ================================================================
@@ -1455,7 +1483,7 @@ function drawPlan(key){
   const { y, m, rows } = planRows(key), pal = paletteVars(st().settings.palette, 'dark');
   const W = 1080, rowH = 132, head = 330, foot = 170, H = head + Math.max(1, rows.length) * rowH + foot;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d'), F = '-apple-system, "Segoe UI", Roboto, sans-serif';
+  const g = c.getContext('2d'), F = 'Figtree, -apple-system, "Segoe UI", Roboto, sans-serif';
   const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, pal.bgElev); bg.addColorStop(1, pal.bg); g.fillStyle = bg; g.fillRect(0, 0, W, H);
   const glow = g.createRadialGradient(160, 80, 10, 160, 80, 700); glow.addColorStop(0, pal.primary + '55'); glow.addColorStop(1, pal.primary + '00'); g.fillStyle = glow; g.fillRect(0, 0, W, H);
   const month = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month:'long', year:'numeric' });
@@ -1481,7 +1509,7 @@ function drawPlan(key){
   }
   g.fillStyle = pal.primary + '26'; g.beginPath(); g.roundRect(56, yy + 10, W - 112, 96, 28); g.fill();
   g.fillStyle = '#FFFFFF'; g.font = `700 36px ${F}`; g.fillText('Total for the month', 92, yy + 70);
-  g.textAlign = 'right'; g.fillStyle = pal.gold; g.font = `800 40px ${F}`; g.fillText(fmtMoney(Math.round(total)), W - 92, yy + 72); g.textAlign = 'left';
+  g.textAlign = 'right'; g.fillStyle = pal.good; g.font = `800 40px ${F}`; g.fillText(fmtMoney(Math.round(total)), W - 92, yy + 72); g.textAlign = 'left';
   g.fillStyle = 'rgba(255,255,255,.45)'; g.font = `500 24px ${F}`; g.fillText(`Made with Finly · ${fmtDate(T)}`, 72, H - 40);
   return { canvas:c, month, count: rows.length, total };
 }
@@ -1527,13 +1555,13 @@ async function sharePlan(){
 let erBlob = null, erName = '', erSeq = 0;
 function drawEmiReminder(it){
   const pal = paletteVars(st().settings.palette, 'dark'), W = 1080, H = 1360, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d'), F = '-apple-system, "Segoe UI", Roboto, sans-serif', due = nextDue(it), d = diffDays(T, due), dd = parseISO(due);
+  const g = c.getContext('2d'), F = 'Figtree, -apple-system, "Segoe UI", Roboto, sans-serif', due = nextDue(it), d = diffDays(T, due), dd = parseISO(due);
   const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, pal.bgElev); bg.addColorStop(1, pal.bg); g.fillStyle = bg; g.fillRect(0, 0, W, H);
   const glow = g.createRadialGradient(900, 120, 10, 900, 120, 700); glow.addColorStop(0, pal.primary + '55'); glow.addColorStop(1, pal.primary + '00'); g.fillStyle = glow; g.fillRect(0, 0, W, H);
   g.fillStyle = pal.primary2; g.font = `700 32px ${F}`; g.fillText('EMI REMINDER', 80, 120);
   g.fillStyle = 'rgba(255,255,255,.8)'; g.font = `500 40px ${F}`; g.fillText(`Hi ${it.payer.name},`, 80, 200);
   g.fillStyle = '#FFFFFF'; g.font = `800 64px ${F}`; let nm = it.name; while(g.measureText(nm).width > W - 160 && nm.length > 3) nm = nm.slice(0, -2); g.fillText(nm === it.name ? nm : nm + '…', 80, 290);
-  g.fillStyle = pal.gold; g.font = `800 120px ${F}`; g.fillText(fmtMoney(it.amount), 80, 450);
+  g.fillStyle = pal.good; g.font = `800 120px ${F}`; g.fillText(fmtMoney(it.amount), 80, 450);
   const status = d < 0 ? `Overdue by ${-d} day${d === -1 ? '' : 's'}` : d === 0 ? 'Due today' : d === 1 ? 'Due tomorrow' : `Due in ${d} days`;
   g.fillStyle = d <= 1 ? pal.rose + '33' : pal.primary + '33'; g.beginPath(); g.roundRect(80, 500, 920, 120, 30); g.fill();
   g.fillStyle = d <= 1 ? pal.rose : pal.primary2; g.font = `800 46px ${F}`; g.fillText(status, 120, 575);
@@ -1606,24 +1634,6 @@ function openOutflow(){
     + `<div class="of-row total"><span class="of-name">Total</span><span></span><b>${fmtMoney(Math.round(sum))}</b></div>`;
   if(!$('#outflowSheet').classList.contains('show')) openSheet('outflowSheet');
   $(`#ofTabs [data-tab="${ofTab}"]`)?.scrollIntoView({ block:'nearest', inline:'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
-}
-
-/* ================================================================
-   LOGO + LAUNCHER ICON — follow the colour palette
-================================================================ */
-let logoSeq = 0;
-function paintLogos(){
-  const url = 'data:image/svg+xml;utf8,' + encodeURIComponent(logoSVG(logoColors(st().settings.palette), { rounded:true, id: 'x' + (logoSeq++) }));
-  $$('.brand-mark img, img.brand-ic').forEach(i => { i.src = url; });
-  // remembered so the loading screen shows the same colours next time (no navy-then-palette flicker)
-  try{ localStorage.setItem('finly-logo', url); localStorage.setItem('finly-boot-bg', paletteVars(st().settings.palette, st().settings.theme).bg); }catch{ /* full */ }
-}
-/** Asks for the home-screen icon to match the palette; Android applies it after you leave Finly, so the app never closes on you. */
-function syncLauncherIcon(userPicked){
-  if(!isNative) return;
-  setLauncherIcon(palKey(st().settings.palette)).then(r => {
-    if(r?.pending && userPicked) toast({ type:'success', title:'Icon will update', body:'The home-screen icon changes to these colours after you leave Finly.', ms:4500 });
-  });
 }
 
 /* ================================================================
@@ -1808,40 +1818,36 @@ function callNumber(name, phone){
   confirmBox({ title:`Call ${name}?`, body:`${fmtPhone(phone)} · this opens your phone's dialer.`, yes:'Call', danger:false,
     onYes: () => { window.location.href = 'tel:' + phone; } });
 }
-const lendColor = it => it.dir === 'lent' ? 'var(--gold)' : 'var(--rose)';
+const lendColor = it => it.dir === 'lent' ? 'var(--good)' : 'var(--rose)';
 const lendGlyph = it => e3d(it.dir === 'lent' ? '💸' : '💵');
 function lendCard(it, i){
-  const s_ = lendState(it, T), due = lendDue(it), d = due ? diffDays(T, due) : null, lent = it.dir === 'lent';
-  const when = !due ? `<span class="due-text">Since ${fmtDate(it.date)}</span>`
-    : d < 0 ? `<span class="badge due">Overdue</span><span class="due-text urgent">Was due ${fmtDate(due)}</span>`
-    : `<span class="due-text ${d <= 7 ? 'urgent' : ''}">Due ${fmtDate(due)}</span>`;
-  const pct = due ? Math.max(0, Math.min(100, Math.round(diffDays(it.date, T) / Math.max(1, diffDays(it.date, due)) * 100))) : 0;
-  return `<article class="item-card ${enterCls('l_' + it.id)}" data-id="${it.id}" style="--accent:${lendColor(it)};--i:${i}">
-    <div class="ic-top"><div class="ic-id"><div class="glyph">${lendGlyph(it)}</div><div style="min-width:0"><div class="ic-name">${esc(it.person)}</div>
-      <div class="ic-meta"><span class="badge ${lent ? 'save' : 'debt'}">${lent ? 'You gave' : 'You borrowed'}</span><span class="badge soft">${esc(rateLabel(it))}</span>${shareChip(it)}${payBadges(it)}${when}</div>
-      ${it.note ? `<div class="ic-note">${esc(it.note)}</div>` : ''}</div></div>
-      <div class="ic-amt"><div class="amt">${fmtMoney(s_.outstanding)}</div><div class="per">${lent ? 'to receive' : 'to pay back'}</div></div></div>
-    ${due ? `<div class="progress-row"><div class="progress-labels"><span>Tenure <b>${it.tenure} month${it.tenure === 1 ? '' : 's'}</b></span><span>${pct}%</span></div>${barHTML('l_' + it.id, pct)}</div>` : ''}
-    <div class="ic-foot"><div class="figs">
-      <div class="fig"><span class="fig-label">${lent ? 'Given' : 'Borrowed'}</span><span class="fig-value">${fmtMoney(it.amount)}</span></div>
-      ${it.interest ? `<div class="fig"><span class="fig-label">Interest so far</span><span class="fig-value ${lent ? 'pos' : 'neg'}">+${fmtMoney(s_.accrued)}</span></div>` : ''}
-      ${s_.paid ? `<div class="fig"><span class="fig-label">${lent ? 'Received' : 'Repaid'}</span><span class="fig-value">${fmtMoney(s_.paid)}</span></div>` : ''}</div>
-      <div class="actions">${callBtn(it)}${it.remote ? `<button class="round-btn ghost" data-act="ldel" aria-label="Delete ${esc(it.person)}">${ICON.trash}</button>` : `<button class="round-btn ghost" data-act="ledit" aria-label="Edit ${esc(it.person)}">${ICON.edit}</button>`}
-      <button class="pay-btn" data-act="lpay" aria-label="${lent ? 'Money received from' : 'Money given to'} ${esc(it.person)}">${ICON.check}<span>${lent ? 'Received' : 'Given'}</span></button></div></div>
-  </article>`;
+  const s_ = lendState(it, T), due = lendDue(it), lent = it.dir === 'lent', w = due ? dueWords(diffDays(T, due)) : null, all = s_.paid + s_.outstanding, chip = shareChip(it), offFinly = /Not on Finly/.test(chip);
+  return cardHTML(it, { i, key:'l_' + it.id, cls: w?.cls === 'late' ? 'late' : '', glyph:lendGlyph(it), name:it.person, amount:fmtMoney(Math.round(s_.outstanding)), per: lent ? 'to receive' : 'to pay back',
+    when: `<div class="ic-when ${w?.cls || ''}">${w ? `<b>${w.text}</b><span>${fmtShort(due)}</span>` : `<span>${lent ? 'You gave' : 'You borrowed'} on ${fmtShort(it.date)}</span>`}</div>${it.note ? `<div class="ic-note">${esc(it.note)}</div>` : ''}`,
+    tags: `${it.interest ? `<span class="badge soft">${esc(rateLabel(it))}</span>` : ''}${offFinly ? '' : chip}${payBadges(it)}`,
+    progress: `<div class="rf-l">${s_.paid ? `<b>${fmtMoney(s_.paid)}</b> ${lent ? 'back' : 'repaid'}` : lent ? 'Nothing back yet' : 'Nothing repaid yet'}</div>${barHTML('l_' + it.id, all ? Math.round(s_.paid / all * 100) : 0, lendColor(it))}`,
+    buttons: `<button class="pay-btn" data-act="lpay" aria-label="${lent ? 'Money received from' : 'Money given to'} ${esc(it.person)}">${ICON.check}<span>${lent ? 'Received' : 'Given'}</span></button>`,
+    figs: fig(lent ? 'You gave' : 'You borrowed', fmtMoney(it.amount)) + (it.interest ? fig('Interest so far', '+' + fmtMoney(s_.accrued), lent ? 'pos' : 'neg') : fig('Interest', 'None')) + fig('Since', fmtDate(it.date)) + (it.tenure ? fig('For', `${it.tenure} month${it.tenure === 1 ? '' : 's'}`) : '') + (offFinly ? fig('Shared', 'Not on Finly') : ''),
+    tools: (it.phone ? tool('lcall', ICON.call, 'Call', `Call ${it.person}`, 'call') : '') + tool('lpay', ICON.history, 'Payments', `Payments with ${it.person}`)
+      + (it.remote ? tool('ldel', ICON.trash, 'Delete', `Delete ${it.person}`, 'danger') : tool('ledit', ICON.edit, 'Edit', `Edit ${it.person}`)) });
 }
 function renderLedger(){
   const act = activeLends(), lent = act.filter(i => i.dir === 'lent'), bor = act.filter(i => i.dir === 'borrowed');
   const sum = list => list.reduce((t, it) => t + lendState(it, T).outstanding, 0), intr = list => list.reduce((t, it) => t + lendState(it, T).accrued, 0);
   countTo($('#lgGet'), 'lget', Math.round(sum(lent))); countTo($('#lgOwe'), 'lowe', Math.round(sum(bor)));
-  $('#lgGetFoot').textContent = lent.length ? `${lent.length} ${lent.length === 1 ? 'person' : 'people'}${intr(lent) ? ` · +${fmtMoney(intr(lent))} interest` : ''}` : 'Nothing lent';
-  $('#lgOweFoot').textContent = bor.length ? `${bor.length} ${bor.length === 1 ? 'person' : 'people'}${intr(bor) ? ` · ${fmtMoney(intr(bor))} interest` : ''}` : 'Nothing borrowed';
+  const foot = (xs, none) => xs.length ? `${xs.length} ${xs.length === 1 ? 'person' : 'people'}${intr(xs) ? `<br>${fmtMoney(Math.round(intr(xs)))} interest` : ''}` : none;
+  $('#lgGetFoot').innerHTML = foot(lent, 'Nothing lent'); $('#lgOweFoot').innerHTML = foot(bor, 'Nothing borrowed');
+  // who owes whom overall, on one beam around the middle
+  const get = Math.round(sum(lent)), owe = Math.round(sum(bor)), net = get - owe, top = Math.max(get, owe, 1);
+  $('#lgBalance').classList.toggle('hidden', !act.length);
+  $('#lgBalText').innerHTML = net === 0 ? '<span>You and others are even</span>' : `<span>Overall, ${net > 0 ? 'others owe you' : 'you owe others'}</span><b>${fmtMoney(Math.abs(net))}</b>`;
+  $('#lgBalL').style.width = owe / top * 100 + '%'; $('#lgBalR').style.width = get / top * 100 + '%';
   const list = act.filter(i => lgFilter === 'all' || i.dir === lgFilter)
     .sort((a, b) => (lendDue(a) ? dayNum(lendDue(a)) : 1e9) - (lendDue(b) ? dayNum(lendDue(b)) : 1e9) || dayNum(b.date) - dayNum(a.date));
   const reqs = pendingShares(), preqs = payRequests(), nreq = reqs.length + preqs.length;
   setHTML($('#lgList'), (nreq ? `<div class="req-head">Requests <small>(${nreq})</small></div>` + reqs.map(requestCard).join('') + preqs.map(payRequestCard).join('') : '') + (list.length ? list.map(lendCard).join('')
     : firstLoad() || (sharesBusy && !sharesFetched && !shares.length && !act.length) ? skel.cards(2)
-    : `<div class="empty"><div class="em">${e3d('🤝')}</div><b>${act.length ? 'Nothing here' : 'No money lent or borrowed'}</b>Keep track of money you gave someone or borrowed, with interest if any.
+    : `<div class="empty"><div class="em">${e3d('⚖️')}</div><b>${act.length ? 'Nothing here' : 'No money lent or borrowed'}</b>Keep track of money you gave someone or borrowed, with interest if any.
        <div class="empty-actions"><button class="btn btn-primary btn-sm" data-lnew="lent">I gave money</button><button class="btn btn-secondary btn-sm" data-lnew="borrowed">I borrowed money</button></div></div>`));
   const done = lends().filter(i => i.status === 'closed').sort((a, b) => dayNum(b.closedOn) - dayNum(a.closedOn));
   $('#lgClosedHead').classList.toggle('hidden', !done.length);
@@ -1858,6 +1864,7 @@ function onLedgerClick(e){
   const pq = e.target.closest('[data-pay-ok],[data-pay-no]');
   if(pq){ const c = pq.closest('[data-preq]'); return respondPay(c.dataset.preq, c.dataset.pay, pq.hasAttribute('data-pay-ok'), pq); }
   const b = e.target.closest('[data-act]'); if(!b) return;
+  if(b.dataset.act === 'more') return toggleCard(b.closest('.item-card'));
   const it = findLend(b.closest('[data-id]')?.dataset.id); if(!it) return;
   if(b.dataset.act === 'lcall') return callPerson(it);
   if(b.dataset.act === 'ldel') return deleteRemoteLend(it);
@@ -1884,7 +1891,7 @@ function drawLendCalc(){
   $('#lTenHint').textContent = due ? `Due around ${fmtDate(due)}` : '';
   $('#lShareHint').textContent = f.phone && PHONE_RE.test(f.phone) ? `If ${f.person || 'they'} use${f.person ? 's' : ''} Finly, this entry will also appear in their ledger (as "${lent ? 'I borrowed' : 'I gave'}") after they accept.` : '';
   const box = $('#lCalc');
-  if(!(f.amount > 0) || !f.date || (f.interest && !(f.interest.rate > 0))){ box.innerHTML = '<div class="calc-line"><span>Enter the amount, date' + (f.interest ? ' and rate' : '') + ' to see the totals.</span></div>'; footShadow($('#lendSheet')); return; }
+  if(!(f.amount > 0) || !f.date || (f.interest && !(f.interest.rate > 0))){ box.innerHTML = `<div class="calc-line"><span>Enter the ${f.interest ? 'amount, date and rate' : 'amount and date'} to see the total.</span></div>`; footShadow($('#lendSheet')); return; }
   const now = lendState(f, diffDays(T, f.date) > 0 ? f.date : T), atDue = due ? lendState(f, due) : null, word = lent ? 'to receive' : 'to pay back';
   box.innerHTML = (f.interest ? `<div class="calc-line"><span>Interest per month</span><b>${fmtMoney(now.monthly)}</b></div>
       <div class="calc-line"><span>Interest so far</span><b class="${lent ? 'pos' : 'neg'}">+${fmtMoney(now.accrued)}</b></div>` : '')
@@ -2695,7 +2702,6 @@ function wire(){
   $('#devOthers').addEventListener('click', signOutOthers);
   $('#lPick').addEventListener('click', chooseContact);
   $('#lPhone').addEventListener('input', drawLendCalc);
-  $('#wnGo').addEventListener('click', () => { closeSheet('whatsNewSheet'); go('ledger'); });
   $('#coach').addEventListener('click', onCoachClick);
   $('#coachNext').addEventListener('click', e => { e.stopPropagation(); if(!tour) return; tour.i++; drawTour(); });
   $('#coachSkip').addEventListener('click', e => { e.stopPropagation(); endTour(); });
@@ -2710,6 +2716,7 @@ function wire(){
     if(r === 'sent') toast({ type:'success', title:'Test reminder in 20 seconds', body:'Close Finly now (swipe it away from Recents too). If it still arrives, your EMI reminders will arrive the same way. If not, open Reminder reliability below.', ms:9000 });
     else toast({ type:'warning', title:'Notifications are blocked', body:'Allow them in Android Settings → Apps → Finly → Notifications.', ms:7000 });
   });
+  $('#strip').addEventListener('click', e => { const b = e.target.closest('[data-goto]'); if(b) goToCard(b.dataset.goto); });
   $('#sortBtn').addEventListener('click', () => { sortMode = sortMode === 'due' ? 'amount' : 'due'; $('#sortLabel').textContent = sortMode === 'due' ? 'Due date' : 'Amount'; flip($('#cardList'), renderHome); flushBars(); });
   $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b || b.dataset.f === filter) return; filter = b.dataset.f; flip($('#cardList'), renderHome); flushBars(); });
   $('#fab').addEventListener('click', () => page === 'wallet' ? openChitSheet(null) : page === 'ledger' ? openLendSheet(null) : openSheet('chooserSheet'));
@@ -2827,7 +2834,7 @@ function wire(){
   $('#exGo').addEventListener('click', runExport);
 
   $('#themeRow').addEventListener('click', () => withTransition(() => { setSetting({ theme: st().settings.theme === 'dark' ? 'light' : 'dark' }); }));
-  $('#palGrid').addEventListener('click', e => { const b = e.target.closest('.swatch'); if(!b || b.dataset.pal === palKey(st().settings.palette)) return; withTransition(() => setSetting({ palette:b.dataset.pal })); syncLauncherIcon(true); });
+  $('#palGrid').addEventListener('click', e => { const b = e.target.closest('.pal'); if(!b || b.dataset.pal === palKey(st().settings.palette)) return; withTransition(() => setSetting({ palette:b.dataset.pal })); });
   bindSeg($('#textSizeSeg'), b => setSetting({ text:b.dataset.size }));
   $('#alertsRow').addEventListener('click', async () => {
     if(st().settings.alertsOn && isNative && notifyBlocked){
@@ -2873,14 +2880,7 @@ function wire(){
       yes: n ? 'Log out anyway' : 'Log out', onYes:() => onLogout(false) });
   });
   addEventListener('resize', () => { moveAllThumbs(); moveNavInd(); });
-  // The + button tucks away while scrolling down, and whenever it would sit on a card's buttons.
-  let lastY = scrollY, goingDown = false, fabRaf = 0;
-  addEventListener('scroll', () => {
-    const y = scrollY, dy = y - lastY; if(Math.abs(dy) < 6) return; lastY = y;
-    goingDown = dy > 0 && y > 60 && innerHeight + y < document.documentElement.scrollHeight - 24; queueFabCheck();
-  }, { passive:true });
-  queueFabCheck = () => { cancelAnimationFrame(fabRaf); fabRaf = requestAnimationFrame(() => fabCheck(goingDown)); };
-  new ResizeObserver(() => setTimeout(queueFabCheck, 400)).observe($('#toastStack') || document.body);
+  new ResizeObserver(moveNavInd).observe($('#bottomNav'));
 
   onSyncStatus(onSyncChange);
   onAfterSync(() => syncFiles({ userId:user.id, items:st().items, deletes:dueFileDeletes(), clearDelete:clearFileDelete,
@@ -2900,7 +2900,7 @@ export function startApp(u, { logout }){
   filter = 'all'; page = 'home';
   document.body.classList.remove('auth-mode');
   $('#auth').classList.add('hidden'); $('#app').classList.remove('hidden');
-  applySettings(); go('home'); render(); layoutFab();
+  applySettings(); go('home'); render();
   scheduleReminders(reminderPlan);
   prepareUpdateChannel();
   refreshNotifyStatus();
@@ -2928,8 +2928,7 @@ export function startApp(u, { logout }){
   clearInterval(liveTimer);
   liveTimer = setInterval(() => { if(document.hidden || !navigator.onLine) return; refreshShares(); checkUpdates(false).catch(() => {}); renderBell(); }, 60e3);
   schedulePlanNotice(st().settings.alertsOn);
-  syncLauncherIcon();
-  setTimeout(() => { if(needsWhatsapp()) startCoach(); else { maybeWhatsNew(); setTimeout(() => maybeStartTour(), 900); setTimeout(maybeAskReliability, 1500); } }, 1400);
+  setTimeout(() => { if(needsWhatsapp()) startCoach(); else { setTimeout(() => maybeStartTour(), 900); setTimeout(maybeAskReliability, 1500); } }, 1400);
 }
 let lastResume = 0;
 export function onResumeApp(){

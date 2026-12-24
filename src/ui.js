@@ -3,7 +3,6 @@ import { $, $$, esc, ICON, num, isInt, reduceMotion } from './util.js';
 /* ---------------- toasts (bottom, above the nav) ---------------- */
 const stack = () => $('#toastStack');
 let undoHandle = null;
-export function layoutFab(){ const f = $('#fab'); if(!f) return; const h = stack().offsetHeight; f.style.translate = h ? `0 -${h + 10}px` : '0 0'; }
 export function toast({ type = 'success', title, body = '', undo = null, ms }){
   const st = stack();
   if(undo && undoHandle) undoHandle();
@@ -18,18 +17,17 @@ export function toast({ type = 'success', title, body = '', undo = null, ms }){
   let gone = false, timer, start = performance.now(), remaining = dur;
   const bar = el.querySelector('.t-timer');
   const dismiss = () => { if(gone) return; gone = true; clearTimeout(timer); el.classList.remove('show'); el.classList.add('out');
-    if(undo && undoHandle === dismiss) undoHandle = null; setTimeout(() => { el.remove(); layoutFab(); }, 240); };
+    if(undo && undoHandle === dismiss) undoHandle = null; setTimeout(() => el.remove(), 240); };
   const run = () => { start = performance.now(); timer = setTimeout(dismiss, remaining);
     bar.animate([{ transform:`scaleX(${remaining / dur})` }, { transform:'scaleX(0)' }], { duration: remaining, fill:'forwards' }); };
   el.querySelector('.t-x').addEventListener('click', dismiss);
   if(undo){ el.querySelector('.t-undo').addEventListener('click', () => { dismiss(); undo(); toast({ type:'success', title:'Change undone', ms:2200 }); }); undoHandle = dismiss; }
   el.addEventListener('pointerenter', () => { clearTimeout(timer); remaining -= performance.now() - start; bar.getAnimations().forEach(a => a.pause()); });
   el.addEventListener('pointerleave', () => { if(!gone){ bar.getAnimations().forEach(a => a.cancel()); run(); } });
-  st.appendChild(el); layoutFab();
+  st.appendChild(el);
   if(document.hidden) el.classList.add('show'); else requestAnimationFrame(() => el.classList.add('show'));
   run();
 }
-export function initToasts(){ new ResizeObserver(layoutFab).observe(stack()); }
 
 /* ---------------- sheets ---------------- */
 export const openStack = [];
@@ -298,9 +296,9 @@ export function makeReminderPicker(root, onChange){
 export function withTransition(fn){ if(document.startViewTransition && !reduceMotion() && !document.hidden) document.startViewTransition(fn); else fn(); }
 export function flip(container, mutate){
   if(reduceMotion() || document.hidden){ mutate(); return; }
-  const first = new Map($$(':scope > [data-id]', container).map(el => [el.dataset.id, el.getBoundingClientRect()]));
+  const first = new Map($$('[data-id]', container).map(el => [el.dataset.id, el.getBoundingClientRect()]));
   mutate();
-  $$(':scope > [data-id]', container).forEach((el, i) => {
+  $$('[data-id]', container).forEach((el, i) => {
     el.classList.remove('enter');
     const f = first.get(el.dataset.id);
     if(!f){ el.animate([{ opacity:0, transform:'translateY(12px) scale(.97)' }, { opacity:1, transform:'none' }], { duration:380, delay:i * 30, easing:'cubic-bezier(.2,.9,.2,1)', fill:'backwards' }); return; }
@@ -322,7 +320,7 @@ function enhanceDate(input){
   const draw = () => {
     const f = fmtFieldDate(valueDesc.get.call(input));
     show.innerHTML = f ? `${f.main}<small>${f.wd}</small>` : `<span class="ph">${esc(input.dataset.placeholder || 'Pick a date')}</span>`;
-    wrap.classList.toggle('empty', !f);
+    wrap.classList.toggle('no-date', !f);
   };
   // also catch dates set from code (input.value = ...)
   Object.defineProperty(input, 'value', { configurable:true, get(){ return valueDesc.get.call(this); }, set(v){ valueDesc.set.call(this, v); draw(); } });

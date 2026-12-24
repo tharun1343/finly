@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.github.com https://ifsc.razorpay.com https://api.postalpincode.in https://ipwho.is; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
-<meta name="theme-color" content="#0A0F1D">
+<meta name="theme-color" content="#070708">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -17,7 +17,7 @@
 </head>
 <body class="auth-mode">
 
-<div class="boot" id="boot"><div class="brand-mark"><img src="./favicon.svg" alt="Finly"></div></div>
+<div class="boot" id="boot"><div class="boot-coin"><div class="brand-mark"><img src="./favicon.svg" alt="Finly"></div></div><div class="boot-shadow"></div><div class="boot-msg" id="bootMsg" role="status"></div></div>
 <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 <div class="info-pop" id="infoPop" role="tooltip"></div>
 <div class="coach hidden" id="coach" aria-live="polite"><div class="coach-hole" id="coachHole"></div><div class="coach-tip" id="coachTip"><div class="coach-arrow" id="coachArrow"></div><b id="coachTitle"></b><span id="coachText"></span><div class="coach-foot hidden" id="coachFoot"><span class="coach-count" id="coachCount"></span><button type="button" class="link-btn" id="coachSkip">Skip</button><button type="button" class="btn btn-primary btn-sm" id="coachNext">Next</button></div></div></div>
@@ -40,7 +40,7 @@
   <section class="auth-screen" id="scr-welcome">
     <div class="welcome-hero">
       <div class="brand-mark"><img src="./favicon.svg" alt="Finly"></div>
-      <h1 class="welcome-title">Your EMIs, chits &amp; savings — <span>in one calm place.</span></h1>
+      <h1 class="welcome-title">Your EMIs, chits and savings <span>in one calm place.</span></h1>
       <p class="auth-sub" style="margin:0">Know what's due, what's saved and when you'll be debt-free.</p>
     </div>
     <ul class="feature-list">
@@ -151,7 +151,7 @@
   <header class="topbar">
     <div class="brand"><button class="hdr-avatar" id="hdrAvatar" aria-label="Open profile"><span class="pa-face" id="hdrAvatarFace"></span></button><div class="brand-text"><div class="hi" id="greeting">Hello</div><div class="name" id="hdrName"></div></div></div>
     <div class="topbar-actions">
-      <button class="sync-pill" id="syncPill" aria-label="Sync status"><span class="sync-dot"></span><span id="syncText">Synced</span></button>
+      <button class="sync-pill" id="syncPill" aria-label="Sync status"><svg class="sync-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 18.5H7a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.26 3.9 3.9 0 0 1-.4 7.7Z"/><path d="m9.5 13.5 2 2 3.5-3.5"/></svg><span class="sync-dot"></span><span id="syncText">Synced</span></button>
       <button class="icon-btn" id="bellBtn" aria-label="Alerts"><span class="bell-count gone" id="bellCount">0</span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
     </div>
@@ -160,24 +160,25 @@
   <!-- HOME -->
   <section class="screen active" id="screen-home">
     <div id="homeUpdateSlot"></div>
-    <div class="hero">
+    <div class="hero" id="hero">
       <div class="hero-top">
         <div style="min-width:0">
           <div class="label-caps">Total outstanding debt</div>
           <div class="hero-value" id="heroDebt">₹0</div>
-          <div class="hero-sub" id="heroSub">—</div>
         </div>
-        <div class="ring-wrap">
-          <svg width="84" height="84" viewBox="0 0 84 84"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" style="stop-color:var(--primary)"/><stop offset="100%" style="stop-color:var(--accent-2)"/></linearGradient></defs>
-            <circle class="ring-bg" cx="42" cy="42" r="36"/><circle class="ring-fg" id="ringFg" cx="42" cy="42" r="36"/></svg>
-          <div class="ring-center"><b id="ringPct">0%</b><span>repaid</span></div>
-        </div>
+        <div class="hero-pill"><b id="ringPct">0%</b>repaid</div>
       </div>
+      <div class="road" id="road" role="group" aria-label="Debt left, month by month"></div>
+      <div class="road-foot"><span id="roadFrom"></span><span id="heroSub"></span></div>
+    </div>
+    <div class="home-duo">
+      <div class="upnext hidden" id="upNext"><div class="un-head"><b>Next 14 days</b><span id="unLeft"></span></div><div class="strip" id="strip"></div></div>
       <div class="hero-stats">
-        <button class="mini-stat" id="incomeTile"><div class="ms-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="color:var(--primary)"><path d="M12 19V5M5 12l7-7 7 7"/></svg>Income</div><div class="ms-value" id="msIncome">₹0</div></button>
-        <button class="mini-stat ms-link" id="outflowTile" aria-label="See monthly outflow by category"><div class="ms-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="color:var(--rose)"><path d="M12 5v14M5 12l7 7 7-7"/></svg>Outflow<svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m9 18 6-6-6-6"/></svg></div><div class="ms-value" id="msOut">₹0</div></button>
-        <div class="mini-stat" id="saveTile"><div class="ms-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="color:var(--gold)"><path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z"/></svg>Savings</div><div class="ms-value" id="msSave">₹0</div></div>
-        <button class="mini-stat ms-link hidden" id="othersTile" aria-label="EMIs paid by others"><div class="ms-label"><img class="e3d" src="./e3d/1f465.webp" alt="" draggable="false" style="width:13px;height:13px">Paid by others<svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m9 18 6-6-6-6"/></svg></div><div class="ms-value" id="msOthers">₹0</div><div class="ms-foot" id="msOthersFoot"></div></button>
+        <button class="mini-stat" id="incomeTile"><img class="e3d ms-ic" src="./e3d/1f4b5.webp" alt="" draggable="false"><div class="ms-label">Income</div><div class="ms-value" id="msIncome">₹0</div></button>
+        <button class="mini-stat ms-link" id="outflowTile" aria-label="See monthly outflow by category"><img class="e3d ms-ic" src="./e3d/1f4b8.webp" alt="" draggable="false"><div class="ms-label">Outflow<svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m9 18 6-6-6-6"/></svg></div><div class="ms-value" id="msOut">₹0</div></button>
+        <div class="mini-stat" id="leftTile"><img class="e3d ms-ic" src="./e3d/1f45b.webp" alt="" draggable="false"><div class="ms-label">Left to spend</div><div class="ms-value" id="msLeft">₹0</div></div>
+        <div class="mini-stat" id="saveTile"><img class="e3d ms-ic" src="./e3d/1f4b0.webp" alt="" draggable="false"><div class="ms-label">Savings</div><div class="ms-value" id="msSave">₹0</div></div>
+        <button class="mini-stat ms-link hidden" id="othersTile" aria-label="EMIs paid by others"><img class="e3d ms-ic" src="./e3d/1f465.webp" alt="" draggable="false"><div class="ot-t"><div class="ms-label">Paid by others</div><div class="ms-foot" id="msOthersFoot"></div></div><div class="ms-value" id="msOthers">₹0</div><svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m9 18 6-6-6-6"/></svg></button>
       </div>
     </div>
     <div class="chips" id="chips" aria-label="Filter by category"></div>
@@ -194,6 +195,7 @@
       <div class="wh-card save"><img class="e3d wh-ic" src="./e3d/1f4b0.webp" alt="" draggable="false"><div class="label-caps">To receive</div><div class="wh-value" id="lgGet">₹0</div><div class="wh-foot" id="lgGetFoot">—</div></div>
       <div class="wh-card debt"><img class="e3d wh-ic" src="./e3d/1f4b8.webp" alt="" draggable="false"><div class="label-caps">To pay back</div><div class="wh-value" id="lgOwe">₹0</div><div class="wh-foot" id="lgOweFoot">—</div></div>
     </div>
+    <div class="balance hidden" id="lgBalance"><div class="bal-t" id="lgBalText"></div><div class="bal-bar" aria-hidden="true"><i class="l" id="lgBalL"></i><i class="r" id="lgBalR"></i></div></div>
     <div class="segmented" id="lgFilter" style="margin-bottom:14px"><div class="seg-thumb"></div><button class="seg-btn sel" data-f="all">All</button><button class="seg-btn" data-f="lent">I gave</button><button class="seg-btn" data-f="borrowed">I borrowed</button></div>
     <div class="card-list" id="lgList"></div>
     <div class="section-head" id="lgClosedHead"><div class="section-title">Settled <small id="lgClosedCount"></small></div></div>
@@ -204,6 +206,15 @@
     <button class="back-btn" id="statsBack" style="margin:0 0 10px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m15 18-6-6 6-6"/></svg>Profile</button>
     <div class="section-head" style="margin-top:4px"><div class="section-title">Stats &amp; insights</div>
       <button class="btn-chip export" data-export-all><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Export</button></div>
+    <div class="card" id="mbmCard">
+      <div class="card-title">Month by month <button type="button" class="info-i" data-info="Green months are what you actually paid. The rest is what's planned from your EMIs, bills and chits, so you can see when it gets lighter. Tap a month for the exact amount." aria-label="More info">i</button></div>
+      <div class="mbm" id="mbm"></div><div class="mbm-x" id="mbmX" aria-hidden="true"></div>
+      <div class="callout" id="mbmNote"></div>
+    </div>
+    <div class="card" id="endsCard">
+      <div class="card-title" style="margin-bottom:14px">When each one ends</div>
+      <div id="endsList"></div>
+    </div>
     <div class="card">
       <div class="card-top">
         <div class="card-title">Monthly outflow <button type="button" class="info-i" data-info="What you pay each month, split by category. Only active items count; quarterly, half-yearly and yearly payments are spread per month." aria-label="More info">i</button></div>
@@ -214,7 +225,7 @@
     </div>
     <div class="card">
       <div class="card-top">
-        <div class="card-title">By commitment <button type="button" class="info-i" data-info="Paid so far vs what's left for each EMI and chit. Tap the download button on a row to export just that one." aria-label="More info">i</button></div>
+        <div class="card-title">By commitment <button type="button" class="info-i" data-info="Paid so far vs what's left for each EMI and chit. Tap the export button on a row to save just that one." aria-label="More info">i</button></div>
         <div class="segmented compact" id="byToggle"><div class="seg-thumb"></div><button class="seg-btn sel" data-v="active">Active</button><button class="seg-btn" data-v="closed">Closed</button></div>
       </div>
       <div id="byList"></div>
@@ -252,7 +263,7 @@
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m9 18 6-6-6-6"/></svg></button>
     </div>
 
-    <div class="card list" style="margin:14px 0 6px">
+    <div class="card list">
       <button class="setting-row" id="openStats">
         <div class="setting-left"><img class="e3d set-ic" src="./e3d/1f4ca.webp" alt="" draggable="false"><div><div class="setting-label">Stats &amp; insights</div><div class="setting-sub">Monthly outflow, debt vs savings, income</div></div></div>
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m9 18 6-6-6-6"/></svg>
@@ -288,7 +299,6 @@
       <div class="acc-body"><div class="acc-inner">
         <div class="card list">
           <div class="setting-block">
-            <div class="setting-left"><img class="e3d set-ic" src="./e3d/1f3a8.webp" alt="" draggable="false"><div><div class="setting-label">Colours</div></div></div>
             <div class="swatch-grid" id="palGrid"></div>
           </div>
           <div class="setting-block">
@@ -333,7 +343,7 @@
       <div class="acc-body"><div class="acc-inner">
         <div class="card list">
           <div class="setting-row static">
-            <div class="setting-left"><img class="e3d set-ic" src="./e3d/2601.webp" alt="" draggable="false"><div><div class="setting-label"><span id="syncLabel">Synced</span> <span class="info-i" role="button" tabindex="0" data-info="Everything is saved on this phone first and backed up to your account whenever you&#39;re online. Green dot = synced, orange = syncing, red = offline." aria-label="More info">i</span></div><div class="setting-sub" id="syncSub">—</div></div></div>
+            <div class="setting-left"><img class="e3d set-ic" src="./e3d/2601.webp" alt="" draggable="false"><div><div class="setting-label"><span id="syncLabel">Synced</span></div><div class="setting-sub"><span id="syncSub"></span> <span class="info-i" role="button" tabindex="0" data-info="Everything is saved on this phone first and backed up to your account whenever you&#39;re online. Green dot = synced, orange = syncing, red = offline." aria-label="More info">i</span></div></div></div>
             <button class="btn btn-secondary btn-sm" id="syncNowBtn">Sync now</button>
           </div>
         </div>
@@ -349,7 +359,7 @@
             <button class="btn btn-secondary btn-sm" id="checkUpdateBtn">Check for update</button>
           </div>
         </div>
-        <p class="credit">© 2026 Finly. All rights reserved. · <button type="button" class="link-btn" id="licencesBtn" data-info="3D icons: Fluent Emoji © Microsoft Corporation, MIT License. Bank logos belong to their respective banks.">Licences</button></p>
+        <p class="credit">© 2026 Finly. All rights reserved. · <button type="button" class="link-btn" id="licencesBtn" data-info="3D icons: Fluent Emoji © Microsoft Corporation, MIT License. Typeface: Figtree © The Figtree Project Authors, SIL Open Font License. Bank logos belong to their respective banks.">Licences</button></p>
       </div></div>
     </div>
 
@@ -665,14 +675,6 @@
 <div class="sheet-overlay" id="phonePickSheet"><div class="sheet">
   <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title" id="ppTitle">Choose a number</div><div class="sheet-sub">This contact has more than one number. Which one is primary?</div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
   <div class="sheet-scroll no-foot"><div id="ppList"></div></div>
-</div></div>
-
-<div class="sheet-overlay" id="whatsNewSheet"><div class="sheet">
-  <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title">What's new in Finly 2.0</div><div class="sheet-sub">A quick look at the changes</div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
-  <div class="sheet-scroll">
-    <div class="wn-list" id="wnList"></div>
-  </div>
-  <div class="sheet-foot"><button class="btn btn-secondary" data-close>Later</button><button class="btn btn-primary btn-grow" id="wnGo">Add contacts in Ledger</button></div>
 </div></div>
 
 <div class="sheet-overlay" id="lendSheet"><div class="sheet">
