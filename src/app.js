@@ -1393,18 +1393,15 @@ function drawCoach(){
 /* ---------- what's new tour: after an update, point at each new feature once ---------- */
 const TOUR_VERSION = '3.0';
 const TOUR_STEPS = [
-  { title:'Finly 3.0 is here', text:'A new look, and more to see at a glance. Everything still works the way you know. Here\'s what changed.' },
-  { page:'home', sel:'.hero', title:'Your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish.' },
-  { page:'home', sel:'#upNext', title:'The next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
-  { page:'home', sel:'#leftTile', title:'Left to spend', text:'Your income after every EMI, bill and chit for the month.' },
-  { page:'wallet', sel:'#chitList .pegs', title:'Every round on one line', text:'White rounds are paid, the ringed one is next, and the money bag is the round you took.' },
-  { page:'profile', sel:'#openStats', title:'Month by month', text:'Stats now shows the past five months, the next six, and when each EMI and chit ends.' }
+  { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish.' },
+  { page:'home', sel:'#upNext', title:'New: the next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
+  { page:'home', sel:'#cardList .more-btn', title:'More under the arrow', text:'Tap it for Edit, Foreclose, Call, and how much is paid and left.' }
 ];
 let tour = null;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');
 function maybeStartTour(tries = 0){
   if(localStorage.getItem('finly-tour') === TOUR_VERSION) return;
-  if(!st().items.length && !localStorage.getItem('finly-whatsnew-2')){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
+  if(!st().items.length){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
   if(needsWhatsapp() || coachStep) return;
   if(openStack.length){ if(tries < 40) setTimeout(() => maybeStartTour(tries + 1), 1000); return; }
   localStorage.setItem('finly-tour', TOUR_VERSION);
@@ -1456,23 +1453,7 @@ function onCoachClick(e){
 function afterWhatsappSaved(){
   if(needsWhatsapp()) return;
   if(coachStep){ coachStep = 0; drawCoach(); toast({ type:'success', title:'WhatsApp number saved', body:'Thanks! You\'re all set for Finly 2.0.' }); }
-  setTimeout(() => { maybeWhatsNew(); setTimeout(() => maybeStartTour(), 900); }, 900);
-}
-
-/* ---------- what's new (once, for people updating from 1.x) ---------- */
-const WN_KEY = 'finly-whatsnew-2';
-function maybeWhatsNew(){
-  if(localStorage.getItem(WN_KEY) || needsWhatsapp() || openStack.length) return;
-  localStorage.setItem(WN_KEY, '1');
-  if(!st().items.length) return;   // brand-new account: nothing to catch up on
-  const f = [['📥', 'Updates inside the app', 'Update now downloads with a progress bar and installs right here.'],
-    ['👥', 'Contacts in Ledger', 'Choose a contact for each person. If they use Finly too, the entry appears in their ledger once they accept.'],
-    ['🗓️', 'Monthly plan image', 'On the last day of each month at 9 PM, get next month\'s dues as one image to share on WhatsApp.'],
-    ['📲', 'Devices', 'See every phone signed in to your account, and remove any you don\'t recognise.'],
-    ['🎨', 'Four colours', 'Black & White, Ocean, Emerald or Violet, each with a dark and a light look.'],
-    ['📊', 'Outflow breakdown', 'Tap Outflow on Home to see each category\'s monthly amounts.']];
-  $('#wnList').innerHTML = f.map(([e, t, d]) => `<div class="wn-row"><span class="wn-ic">${e3d(e)}</span><span><b>${t}</b><small>${d}</small></span></div>`).join('');
-  openSheet('whatsNewSheet');
+  setTimeout(() => maybeStartTour(), 1800);
 }
 
 /* ================================================================
@@ -2721,7 +2702,6 @@ function wire(){
   $('#devOthers').addEventListener('click', signOutOthers);
   $('#lPick').addEventListener('click', chooseContact);
   $('#lPhone').addEventListener('input', drawLendCalc);
-  $('#wnGo').addEventListener('click', () => { closeSheet('whatsNewSheet'); go('ledger'); });
   $('#coach').addEventListener('click', onCoachClick);
   $('#coachNext').addEventListener('click', e => { e.stopPropagation(); if(!tour) return; tour.i++; drawTour(); });
   $('#coachSkip').addEventListener('click', e => { e.stopPropagation(); endTour(); });
@@ -2948,7 +2928,7 @@ export function startApp(u, { logout }){
   clearInterval(liveTimer);
   liveTimer = setInterval(() => { if(document.hidden || !navigator.onLine) return; refreshShares(); checkUpdates(false).catch(() => {}); renderBell(); }, 60e3);
   schedulePlanNotice(st().settings.alertsOn);
-  setTimeout(() => { if(needsWhatsapp()) startCoach(); else { maybeWhatsNew(); setTimeout(() => maybeStartTour(), 900); setTimeout(maybeAskReliability, 1500); } }, 1400);
+  setTimeout(() => { if(needsWhatsapp()) startCoach(); else { setTimeout(() => maybeStartTour(), 900); setTimeout(maybeAskReliability, 1500); } }, 1400);
 }
 let lastResume = 0;
 export function onResumeApp(){
