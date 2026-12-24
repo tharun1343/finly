@@ -52,7 +52,7 @@ export async function signOut(){
 }
 
 /* ---------------- local store ---------------- */
-export const DEFAULT_SETTINGS = { name:'', income:null, theme:'dark', text:'md', alertsOn:true, palette:'sapphire', onboarded:false, banks:[],
+export const DEFAULT_SETTINGS = { name:'', income:null, theme:'dark', text:'md', alertsOn:true, palette:'mono', onboarded:false, banks:[],
   company:'', dob:'', pin:'', city:'', state:'', avatar:null, bold:false, whatsapp:'' };
 const sub = (id, name, emoji) => ({ id, name, emoji });
 /** Default types for the built-in bill categories. */

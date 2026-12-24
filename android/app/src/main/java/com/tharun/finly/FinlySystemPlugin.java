@@ -41,7 +41,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 /**
  * Small Android helpers Finly needs that no stock plugin covers:
  * battery-optimisation exemption, "install unknown apps" for in-app updates,
- * picking a contact with all of its numbers, and switching the launcher icon.
+ * picking a contact with all of its numbers, and saving images to the gallery.
  */
 @CapacitorPlugin(
     name = "FinlySystem",
@@ -68,11 +68,6 @@ public class FinlySystemPlugin extends Plugin {
         ev.put("message", message == null ? "" : message);
         p.notifyListeners("installResult", ev);
     }
-
-    /** Launcher icon variants, one activity-alias per palette (see AndroidManifest.xml). */
-    private static final String[] ICONS = {
-        "sapphire", "violet", "berry", "ruby", "terracotta", "amber", "mocha", "sage", "teal", "mono", "pitch"
-    };
 
     /* ---------- battery ---------- */
 
@@ -368,68 +363,21 @@ public class FinlySystemPlugin extends Plugin {
 
     /* ---------- launcher icon ---------- */
 
-    /**
-     * Remembers which launcher icon to use. Switching the icon disables the launcher entry the app was opened
-     * from, and Android then closes the app and drops it from Recents — so the switch is applied only once
-     * the person leaves Finly (MainActivity.onStop), never while it's on screen.
-     */
-    @PluginMethod
-    public void setLauncherIcon(PluginCall call) {
-        String want = known(call.getString("name", "sapphire"));
-        getContext().getSharedPreferences("finly", Context.MODE_PRIVATE).edit().putString("pendingIcon", want).apply();
-        JSObject r = new JSObject();
-        r.put("name", want);
-        r.put("pending", !want.equals(currentIcon(getContext())));
-        call.resolve(r);
-    }
+    /** Launcher entries from before 3.0, one per colour palette (see AndroidManifest.xml). All show the same icon now. */
+    private static final String[] ENTRIES = {
+        "sapphire", "violet", "berry", "ruby", "terracotta", "amber", "mocha", "sage", "teal", "mono", "pitch"
+    };
 
-    private static String known(String want) {
-        for (String n : ICONS) if (n.equals(want)) return want;
-        return "sapphire";
-    }
-
-    static String currentIcon(Context ctx) {
+    /** Finly has one icon and never switches entries. This only repairs a phone left with every entry off by an old, interrupted switch. */
+    static void ensureLauncherEntry(Context ctx) {
+        ctx.getSharedPreferences("finly", Context.MODE_PRIVATE).edit().remove("pendingIcon").apply();
         PackageManager pm = ctx.getPackageManager();
         String pkg = ctx.getPackageName();
-        for (String n : ICONS) {
+        for (String n : ENTRIES) {
             int s = pm.getComponentEnabledSetting(new ComponentName(pkg, pkg + ".Icon_" + n));
-            if (s == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (s == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && n.equals("sapphire"))) return n;
+            if (s == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (s == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && n.equals("sapphire"))) return;
         }
-        return "sapphire";
-    }
-
-    /** Applies a pending icon switch. Called when Finly goes to the background. */
-    static void applyPendingIcon(Context ctx) {
-        android.content.SharedPreferences prefs = ctx.getSharedPreferences("finly", Context.MODE_PRIVATE);
-        String want = prefs.getString("pendingIcon", null);
-        if (want == null) return;
-        prefs.edit().remove("pendingIcon").apply();
-        if (want.equals(currentIcon(ctx))) return;
-        PackageManager pm = ctx.getPackageManager();
-        String pkg = ctx.getPackageName();
-        // enable the new entry before disabling the others, so the home screen never has no Finly icon
-        pm.setComponentEnabledSetting(new ComponentName(pkg, pkg + ".Icon_" + want), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-        for (String n : ICONS) {
-            if (n.equals(want)) continue;
-            ComponentName cn = new ComponentName(pkg, pkg + ".Icon_" + n);
-            if (pm.getComponentEnabledSetting(cn) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) continue;
-            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-        }
-    }
-
-    @PluginMethod
-    public void getLauncherIcon(PluginCall call) {
-        PackageManager pm = getContext().getPackageManager();
-        String pkg = getContext().getPackageName(), current = "sapphire";
-        for (String n : ICONS) {
-            int s = pm.getComponentEnabledSetting(new ComponentName(pkg, pkg + ".Icon_" + n));
-            boolean on = s == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                || (s == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && n.equals("sapphire"));
-            if (on) { current = n; break; }
-        }
-        JSObject r = new JSObject();
-        r.put("name", current);
-        call.resolve(r);
+        pm.setComponentEnabledSetting(new ComponentName(pkg, pkg + ".Icon_sapphire"), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
     }
 
     /* ---------- reminders (see ReminderReceiver) ---------- */

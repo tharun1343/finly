@@ -202,7 +202,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
             b.setSmallIcon(R.drawable.ic_stat_finly)
-                .setColor(Color.parseColor("#7C9BFF"))
+                .setColor(Color.parseColor("#17171A"))
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))

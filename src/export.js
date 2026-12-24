@@ -53,7 +53,7 @@ export async function buildPdf(items, r, h, colors, user){
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ unit:'pt', format:'a4' });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
-  const brand = hexRgb(colors.primary), gold = hexRgb(colors.gold), rose = hexRgb(colors.rose);
+  const brand = hexRgb(colors.primary), good = hexRgb(colors.good), rose = hexRgb(colors.rose);
   const rs = n => 'Rs. ' + fmtAmt(n);
   const pays = paymentRows(items, r, rs, h), sums = items.map(it => summaryRow(it, h));
 
@@ -69,7 +69,7 @@ export async function buildPdf(items, r, h, colors, user){
   const kpis = [
     ['Paid in period', rs(pays.reduce((s, p) => s + p.paid, 0)), brand],
     ['Outstanding debt', rs(sums.reduce((s, x) => s + x.remaining, 0)), rose],
-    ['Commission earned', rs(pays.reduce((s, p) => s + p.comm, 0)), gold],
+    ['Commission earned', rs(pays.reduce((s, p) => s + p.comm, 0)), good],
     ['Commitments', String(items.length), brand]];
   const gap = 10, bw = (W - 80 - gap * 3) / 4;
   kpis.forEach(([l, val, col], i) => {

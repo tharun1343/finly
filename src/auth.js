@@ -131,7 +131,7 @@ export function showOnboarding({ name, swatches, palette, onPalette, onDone }){
   $('#obName').value = name || '';
   setNum('obIncome', '');
   $('#obSwatches').innerHTML = swatches(palette);
-  $('#obSwatches').onclick = e => { const b = e.target.closest('.swatch'); if(!b) return; onPalette(b.dataset.pal); $('#obSwatches').innerHTML = swatches(b.dataset.pal); };
+  $('#obSwatches').onclick = e => { const b = e.target.closest('.pal'); if(!b) return; onPalette(b.dataset.pal); $('#obSwatches').innerHTML = swatches(b.dataset.pal); };
   $('#obNotifyRow').classList.toggle('hidden', !isNative);
   setSwitch('obNotify', true);
   showAuth('onboard');

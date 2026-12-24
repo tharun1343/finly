@@ -4,7 +4,7 @@
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#0A0F1D"
+    "backgroundColor": "#070708"
   },
   "plugins": {
     "SystemBars": {
@@ -14,7 +14,7 @@
     },
     "LocalNotifications": {
       "smallIcon": "ic_stat_finly",
-      "iconColor": "#7C9BFF"
+      "iconColor": "#17171A"
     },
     "BackgroundRunner": {
       "label": "com.tharun.finly.updates",

@@ -212,7 +212,6 @@ export async function pickContact(){
   const r = await System.pickContact();
   return r.cancelled ? null : r;
 }
-export const setLauncherIcon = name => safe(() => System.setLauncherIcon({ name }), null);
 export const deviceInfo = () => safe(() => System.deviceInfo(), null);
 
 /**

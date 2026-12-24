@@ -1,29 +1,17 @@
-import { PALETTES, palKey } from './palettes.js';
+/** The Finly mark: one black-and-white logo everywhere (home screen, splash, app, emails). */
+const DEFS = `<linearGradient id="fb" x1=".2" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#3A3A3E"/><stop offset=".5" stop-color="#17171A"/><stop offset="1" stop-color="#050506"/></linearGradient>
+<radialGradient id="fh" cx=".3" cy=".12" r=".75"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+<linearGradient id="fw" gradientUnits="userSpaceOnUse" x1="330" y1="180" x2="700" y2="850"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#EDEDF0"/><stop offset="1" stop-color="#B9B9C0"/></linearGradient>`;
+const RING = 'cx="512" cy="512" r="296" fill="none" stroke-width="40" stroke-linecap="round" stroke-dasharray="1560 300" transform="rotate(-6 512 512)"';
+const F = 'M398 344H630V428H486V486H584V562H486V680H398Z';
+/** The mark is extruded: the same shape stepped down in darker greys, then the lit face on top. */
+const side = Array.from({ length:14 }, (_, i) => { const k = 14 - i, s = 60 + i * 5, c = `rgb(${s},${s},${s + 4})`;
+  return `<g transform="translate(${k * 1.5} ${k * 2.6})"><circle ${RING} stroke="${c}"/><path d="${F}" fill="${c}" stroke="${c}" stroke-width="18" stroke-linejoin="round"/></g>`; }).join('');
+export const MARK = `${side}<circle ${RING} stroke="url(#fw)"/><path d="${F}" fill="url(#fw)" stroke="url(#fw)" stroke-width="18" stroke-linejoin="round"/>`;
+const BACK = '<rect width="1024" height="1024" fill="url(#fb)"/><rect width="1024" height="1024" fill="url(#fh)"/>';
 
-/** Logo colours for a palette. Sapphire keeps the original navy-and-gold brand mark. */
-export function logoColors(key){
-  key = palKey(key);
-  if(key === 'sapphire') return { bg1:'#16264F', bg2:'#060A17', glow:'#3A5BC7', m1:'#FCE6AE', m2:'#E2AA4C', m3:'#B8812E' };
-  const d = PALETTES[key].dark;
-  return { bg1: mix(d.bgElev, d.primary, .22), bg2: d.bg, glow: d.primary, m1: mix(d.primary2, '#FFFFFF', .35), m2: d.primary2, m3: d.primary };
-}
-
-function mix(a, b, t){
-  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-  const x = p(a), y = p(b);
-  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
-}
-
-const MARK = '<circle cx="512" cy="512" r="300" fill="none" stroke="url(#lg)" stroke-width="24" stroke-linecap="round" stroke-dasharray="1660 225"/><path d="M402 352H622V424H474V484H574V548H474V672H402Z" fill="url(#lg)" stroke="url(#lg)" stroke-width="16" stroke-linejoin="round"/>';
-
-/** The Finly monogram as SVG markup in the given colours. */
-export function logoSVG(c, { back = true, mark = true, rounded = false, id = 'f' } = {}){
-  const defs = `<linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="300" y1="200" x2="720" y2="840"><stop offset="0" stop-color="${c.m1}"/><stop offset=".55" stop-color="${c.m2}"/><stop offset="1" stop-color="${c.m3}"/></linearGradient>`
-    + `<linearGradient id="lb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c.bg1}"/><stop offset="1" stop-color="${c.bg2}"/></linearGradient>`
-    + `<radialGradient id="lh" cx=".3" cy=".25" r=".7"><stop offset="0" stop-color="${c.glow}" stop-opacity=".35"/><stop offset="1" stop-color="${c.glow}" stop-opacity="0"/></radialGradient>`
-    + (rounded ? '<clipPath id="lc"><rect width="1024" height="1024" rx="230"/></clipPath>' : '');
-  const body = (back ? '<rect width="1024" height="1024" fill="url(#lb)"/><rect width="1024" height="1024" fill="url(#lh)"/>' : '') + (mark ? MARK : '');
-  // ids are suffixed so several logos can live on one page
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>${defs}</defs>${rounded ? `<g clip-path="url(#lc)">${body}</g>` : body}</svg>`;
-  return svg.replace(/id="l([gbhc])"/g, `id="l$1${id}"`).replace(/url\(#l([gbhc])\)/g, `url(#l$1${id})`);
+export function logoSVG({ back = true, mark = true, rounded = false, scale = 1 } = {}){
+  const m = mark ? (scale === 1 ? MARK : `<g transform="translate(${512 * (1 - scale)} ${512 * (1 - scale)}) scale(${scale})">${MARK}</g>`) : '';
+  const body = (back ? BACK : '') + m;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>${DEFS}${rounded ? '<clipPath id="fc"><rect width="1024" height="1024" rx="236"/></clipPath>' : ''}</defs>${rounded ? `<g clip-path="url(#fc)">${body}</g>` : body}</svg>`;
 }
