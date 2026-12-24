@@ -169,8 +169,11 @@ export async function runSync(){
   if(!online){ emit(); return; }
   running = true; lastError = null; emit();
   let changed = false;
+  // someone may log out and another account sign in while this is on its way: never touch the new account's data
+  const uid = store.uid, moved = () => store.uid !== uid;
   try{
     const { data:{ session } } = await supabase.auth.getSession();
+    if(moved()) return;
     if(!session) throw Object.assign(new Error('Signed out'), { auth:true });
     if(session.user.id !== store.uid) throw Object.assign(new Error('Account mismatch'), { auth:true });
 
@@ -186,6 +189,7 @@ export async function runSync(){
         return { key:k, stamp:d.u, row:{ user_id:store.uid, collection:col, id, data, deleted: !!d.del, client_updated_at: new Date(d.u).toISOString() } };
       });
       const { error } = await supabase.from('records').upsert(batch.map(b => b.row), { onConflict:'user_id,collection,id' });
+      if(moved()) return;
       if(error) throw error;
       batch.forEach(b => { if(store.meta.dirty[b.key]?.u === b.stamp) delete store.meta.dirty[b.key]; });
       saveStore();
@@ -196,6 +200,7 @@ export async function runSync(){
       const { data, error } = await supabase.from('records')
         .select('collection,id,data,deleted,client_updated_at,server_updated_at')
         .gt('server_updated_at', cursor).order('server_updated_at', { ascending:true }).limit(PAGE);
+      if(moved()) return;
       if(error) throw error;
       for(const r of data) if(applyRemote(r)) changed = true;
       if(data.length) cursor = data[data.length - 1].server_updated_at;
@@ -206,12 +211,14 @@ export async function runSync(){
     saveStore();
     if(afterSyncHook) setTimeout(afterSyncHook, 0);
   }catch(e){
+    if(moved()) return;
     lastError = e?.auth ? 'auth' : isNetErr(e) ? 'network' : (e?.message || 'error');
     if(lastError === 'network') online = navigator.onLine;
     console.warn('Sync failed:', e);
   }finally{
     running = false; emit();
-    if(changed) appliedCb();
+    if(changed && !moved()) appliedCb();
+    if(moved() && store.uid) rerun = true;
     if(rerun){ rerun = false; scheduleSync(200); }
   }
 }

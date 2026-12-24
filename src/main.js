@@ -1,6 +1,6 @@
 import './styles.css';
 import { $ } from './util.js';
-import { supabase, storedUser, loadStore, store, commitState, runSync, syncStatus, clearStore, signOut, setOnline } from './data.js';
+import { supabase, storedUser, loadStore, store, commitState, runSync, syncStatus, onSyncStatus, clearStore, signOut, setOnline } from './data.js';
 import { initSheets, initNumeric, initInfo, initDateFields, toast, closeAllSheets } from './ui.js';
 import { initAuth, showAuth, showOnboarding, authBack, prefillSignin } from './auth.js';
 import { startApp, applySettings, handleBack, openItemFromNotification, onResumeApp, swatchesHTML, preflightUpdate } from './app.js';
@@ -34,7 +34,8 @@ async function firstPull(){
     while(!store.meta?.lastSync){
       if(syncStatus().error === 'auth') return false;
       slow.forEach(clearTimeout);
-      await new Promise(go => bootMsg('Finly can\'t reach your account. Check your internet connection.', go));
+      await new Promise(go => { const off = onSyncStatus(x => { if(x.lastSync){ off(); go(); } }); bootMsg('Finly can\'t reach your account. Check your internet connection.', () => { off(); go(); }); });   // carries on by itself if the data arrives
+      if(store.meta?.lastSync) break;
       bootMsg('Getting your data…'); await Promise.race([runSync(), sleep(20000)]);
     }
     return true;

@@ -1398,7 +1398,7 @@ const TOUR_STEPS = [
   { page:'home', sel:'#upNext', title:'The next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
   { page:'home', sel:'#leftTile', title:'Left to spend', text:'Your income after every EMI, bill and chit for the month.' },
   { page:'wallet', sel:'#chitList .pegs', title:'Every round on one line', text:'White rounds are paid, the ringed one is next, and the money bag is the round you took.' },
-  { page:'profile', sel:'#openStats', title:'Month by month', text:'Stats now shows six months back, six months ahead, and when each EMI and chit ends.' }
+  { page:'profile', sel:'#openStats', title:'Month by month', text:'Stats now shows the past five months, the next six, and when each EMI and chit ends.' }
 ];
 let tour = null;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');

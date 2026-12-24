@@ -1157,3 +1157,6 @@ body.auth-mode .nav-shield{ display:none; }
   .home-duo .day{ padding-top:13px; padding-bottom:13px; border-radius:18px; } .home-duo .day b{ font-size:var(--t-2xl); margin:3px 0; }
   .sheet{ max-width:640px; }
 }
+
+/* large text on small phones: the amount drops to its own line instead of breaking both */
+.un-head{ flex-wrap:wrap; row-gap:1px; } .un-head > *{ white-space:nowrap; }

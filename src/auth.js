@@ -56,7 +56,7 @@ function openOtp(){
   syncVerifyBtn();
   showAuth('otp');
   clearInterval(otp.timer); otp.timer = setInterval(tick, 500); tick();
-  setTimeout(() => boxes()[0].focus(), 350);
+  setTimeout(() => { if(!enteredCode()) boxes()[0].focus(); }, 350);
 }
 
 function tick(){
@@ -173,7 +173,7 @@ export function initAuth(h){
       else if(e.key === 'ArrowRight' && i < 5){ e.preventDefault(); bs[i + 1].focus(); }
     });
     b.addEventListener('paste', e => { e.preventDefault(); const t = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6); if(t) fillFrom(t.length === 6 ? 0 : i, t); });
-    b.addEventListener('focus', () => setTimeout(() => b.select(), 0));
+    b.addEventListener('focus', () => setTimeout(() => { if(document.activeElement === b) b.select(); }, 0));   // select() also takes the focus: skip it once typing has moved on
   });
   bindSwitch('obNotifyRow', 'obNotify');
   $('#obGo').addEventListener('click', () => {
