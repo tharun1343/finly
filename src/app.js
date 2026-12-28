@@ -11,6 +11,7 @@ import { isNative, APP_VERSION, APK_URL, setBarsStyle, scheduleReminders, notify
   reliabilityStatus, askBatteryUnrestricted, openAppSettings, openNotificationSettings } from './native.js';
 import { paymentRows, summaryRow, buildCsv, buildPdf } from './export.js';
 import { lendState, lendDue, splitPayment, rateLabel, setLedgerViewer, payCounts, payToConfirm } from './ledger.js';
+import { lockOn, lockSupport, turnOnLock, turnOffLock } from './lock.js';
 import { registerDevice, listDevices, revokeDevice, forgetDevice, deviceId, normPhone, fmtPhone, PHONE_RE, saveProfile as saveRemoteProfile, fetchShares, shareUpsert, shareRespond, shareAddPayment, shareRemove, shareConfirm, shareHide, subscribeLive } from './cloud.js';
 import { BANK_GROUPS, OTHER_BANK, findBank, bankFromIfsc, shortName, IFSC_RE, maskAcct, bankBadgeHTML, bankColor, lookupIfsc } from './banks.js';
 import { PIN_RE, lookupPin, ageFrom } from './places.js';
@@ -231,11 +232,12 @@ function renderAvatar(){
 const FLAG = `<svg class="road-flag" viewBox="0 0 44 56" aria-hidden="true"><defs><linearGradient id="fgc" x1="0" y1="0" x2="1" y2=".5"><stop offset="0" stop-color="#7CF0B9"/><stop offset=".45" stop-color="#2FC583"/><stop offset="1" stop-color="#12935B"/></linearGradient><linearGradient id="fgp" x1="0" x2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8E8E98"/></linearGradient></defs>
   <ellipse cx="11" cy="52.5" rx="10" ry="3" fill="#000" opacity=".4"/><path d="M11 7c8-5 13 4 27-1.500v21C24 32 19 23 11 28Z" fill="#0A6B41" transform="translate(1.500 2)"/><path d="M11 7c8-5 13 4 27-1.500v21C24 32 19 23 11 28Z" fill="url(#fgc)"/><rect x="8" y="3" width="4.600" height="49" rx="2.300" fill="url(#fgp)"/></svg>`;
 const monYear = key => fmtMonth(key + '-01');
-/** The debt-free date at an income: what is left after commitments, the share of it that goes to the loans, and when that clears everything. */
-function freePlan(income = st().settings.income, share = st().settings.extraShare ?? .5){
-  const out = Math.round(totals().monthly), left = income == null ? null : income - out, extra = Math.round(Math.max(0, left || 0) * share);
-  const p = payoff(activeItems().filter(i => !paidByOther(i)), H, { income, share });
-  return p && { ...p, income, share, out, left, extra, faster: p.end < p.emiEnd, sooner: p.months.length - 1 - p.months.indexOf(p.end) };
+/** The debt-free date at an income: what goes to the loans on top of the EMIs (an own amount, or a share of what is left after commitments), and when that clears everything. */
+function freePlan(income = st().settings.income){
+  const { extraShare:share = .5, extraAmt:amount = null } = st().settings, own = amount != null;
+  const out = Math.round(totals().monthly), left = income == null ? null : income - out, extra = own ? amount : Math.round(Math.max(0, left || 0) * share);
+  const p = payoff(activeItems().filter(i => !paidByOther(i)), H, { income, share, amount });
+  return p && { ...p, income, share, own, out, left, extra, faster: p.end < p.emiEnd, sooner: p.months.length - 1 - p.months.indexOf(p.end) };
 }
 const spanText = n => { const y = Math.floor(n / 12), m = n % 12; return [y && `${y} year${y > 1 ? 's' : ''}`, m && `${m} month${m > 1 ? 's' : ''}`].filter(Boolean).join(' '); };
 /** Debt left over time as steps down to the flag. Behind them, faint: how it would go with the EMIs alone. */
@@ -245,23 +247,43 @@ function renderRoad(){
     const say = !x.key ? `${fmtMoney(p.total)} to pay today` : `${done ? 'Nothing' : fmtMoney(x.plan)} left ${when}${p.faster ? `. With EMIs alone: ${fmtMoney(x.emi)}` : ''}`;
     return `<button type="button" class="step ${i ? '' : 'now'}" style="--i:${i}" data-info="${say}" aria-label="${say}">${p.faster && i ? `<i class="ghost" style="--h:${Math.max(2, x.emi / p.total * 100).toFixed(1)}"></i>` : ''}${done ? '' : `<i class="solid" style="--h:${Math.max(3, x.plan / p.total * 100).toFixed(1)};--w:${Math.max(.2, x.w).toFixed(2)}"></i>`}</button>`; }).join('')
     + FLAG.replace('<svg ', `<svg style="--at:${at.toFixed(4)}" `));
-  $('#roadFrom').textContent = 'Now';
-  $('#roadTo').textContent = p.faster ? `${monYear(p.emiEnd)}, EMIs alone` : monYear(p.emiEnd);
   $('#heroSub').innerHTML = `Debt-free by <b>${monYear(p.end)}</b>`;
-  $('#heroHow').textContent = p.income == null ? 'Add your income to see a faster date' : p.faster ? (p.extra ? `Starting with ${fmtMoney(p.extra)} extra a month` : 'If you pay extra once some EMIs end') : p.left <= 0 ? 'With EMIs alone. Nothing is left over to pay extra' : 'With your EMIs alone';
+  $('#roadTo').textContent = p.faster ? `EMIs alone: ${monYear(p.emiEnd)}` : 'With EMIs alone';
+  $('#calcBtn').setAttribute('aria-label', `Debt-free calculator. ${p.extra ? `${fmtMoney(p.extra)} extra a month is counted now` : 'Nothing extra is counted now'}`);
   if($('#freeSheet').classList.contains('show')) drawFree();
 }
-/* ---------- how the date is worked out, and how much of what's left goes to the loans ---------- */
-function openFree(){ if(st().settings.income == null) return openProfileSheet(true); drawFree(); openSheet('freeSheet'); requestAnimationFrame(() => moveThumb($('#frShare'))); }
+/* ---------- debt-free calculator: pay this much extra each month and see when it ends ---------- */
+let frTimer = null;
+function openFree(){ if(!freePlan()) return; clearForm('freeSheet'); drawFree(); openSheet('freeSheet'); requestAnimationFrame(() => moveThumb($('#frShare'))); }
 function drawFree(){
   const p = freePlan(); if(!p) return;
-  $$('#frShare .seg-btn').forEach(b => b.classList.toggle('sel', Number(b.dataset.s) === p.share));
+  const inc = p.income != null, pick = p.own ? 'own' : inc ? String(p.share) : '0', over = p.own && inc && p.extra > Math.max(0, p.left);
+  $$('#frShare .seg-btn').forEach(b => { b.classList.toggle('sel', b.dataset.s === pick); b.disabled = !inc && !['0', 'own'].includes(b.dataset.s); });
+  moveThumb($('#frShare'));
+  $('#frAmtG').classList.toggle('hidden', !p.own);
+  if(p.own && document.activeElement !== $('#frAmt')) setNum('frAmt', p.extra || '');
+  $('#frDate').textContent = monYear(p.end);
+  $('#frSooner').textContent = p.sooner ? `${spanText(p.sooner)} sooner` : ''; $('#frSooner').classList.toggle('hidden', !p.sooner);
+  $('#frHint').textContent = !inc ? 'Add your income to use 25%, Half or All.' : over ? `That is more than the ${fmtMoney(Math.max(0, p.left))} left each month.` : p.own ? 'The same amount every month until everything is cleared.'
+    : p.left > 0 ? `Taken from the ${fmtMoney(p.left)} left each month after commitments.` : 'Nothing is left after commitments right now.';
+  $('#frHint').classList.toggle('warn', over);
   const line = (a, b, cls = '') => `<div class="calc-line ${cls}"><span>${a}</span><b>${b}</b></div>`;
-  $('#frCalc').innerHTML = line('Income', fmtMoney(p.income)) + line('Commitments', `− ${fmtMoney(p.out)}`) + line('Left each month', `<span class="${p.left < 0 ? 'neg' : ''}">${fmtMoney(p.left)}</span>`)
-    + line(p.faster ? 'Extra to your loans, to start with' : 'Extra to your loans', p.extra ? `<span class="pos">${fmtMoney(p.extra)} a month</span>` : 'None') + line('With EMIs alone', monYear(p.emiEnd))
-    + line('Debt-free by', monYear(p.end), 'total') + (p.sooner ? line('', `<span class="pos">${spanText(p.sooner)} sooner</span>`) : '');
-  $('#frNote').textContent = 'As each EMI ends, its money is counted too, so the extra grows. Paying early can also save interest, which is not counted here. Some banks charge a fee for it, so ask yours first. For a chit, extra means money kept aside for the rounds left.';
+  $('#frCalc').innerHTML = (inc ? line('Income', fmtMoney(p.income)) : '') + line('Commitments', `${inc ? '− ' : ''}${fmtMoney(p.out)}`) + (inc ? line('Left each month', `<span class="${p.left < 0 ? 'neg' : ''}">${fmtMoney(p.left)}</span>`) : '')
+    + line(p.faster && !p.own ? 'Extra, to start with' : 'Extra', p.extra ? `<span class="pos">${fmtMoney(p.extra)} a month</span>` : 'None') + line('With EMIs alone', monYear(p.emiEnd), 'total');
+  $('#frNote').textContent = (p.own ? '' : 'As each EMI ends, its money is counted too, so the extra grows. ') + 'Paying early can also save interest, which is not counted here. Some banks charge a fee for it, so ask yours first. For a chit, extra means money kept aside for the rounds left.';
+  $('#frIncome').textContent = inc ? 'Change income' : 'Add income';
   footShadow($('#freeSheet'));
+}
+function pickExtra(v){
+  clearTimeout(frTimer); clearForm('freeSheet');
+  if(v !== 'own') return setSetting({ extraShare:Number(v), extraAmt:null });
+  setSetting({ extraAmt:freePlan()?.extra || 0 });
+  const el = $('#frAmt'); el.focus({ preventScroll:true }); el.select();
+}
+function typeExtra(){
+  clearTimeout(frTimer);
+  const v = num($('#frAmt').value || 0) || 0; if(setInvalid('frAmtG', !(v >= 0 && v <= 1e8))) return;
+  frTimer = setTimeout(() => setSetting({ extraAmt:v }), 300);
 }
 /** The next two weeks: days with money due stand out; tap one to jump to it. */
 function renderUpNext(){
@@ -287,10 +309,10 @@ function renderHome(){
   countTo($('#heroDebt'), 'debt', t.debt);
   $('#ringPct').textContent = t.repaidPct + '%';
   $('#hero').classList.toggle('clear', !t.debt && !firstLoad());
-  $('#heroPlan').disabled = !t.debt;
+  $('#calcBtn').disabled = !t.debt;
   if(t.debt) renderRoad();
   else { if(firstLoad()) setHTML($('#road'), `<div class="skel-steps">${[96, 86, 76, 66, 57, 48, 39, 31, 23, 16].map(h => `<span class="skel" style="height:${h}%"></span>`).join('')}</div>`);
-    $('#roadFrom').textContent = $('#roadTo').textContent = $('#heroHow').textContent = ''; $('#heroSub').textContent = act.length ? 'You have no outstanding debt.' : 'Add an EMI or chit to get started.'; }
+    $('#roadTo').textContent = ''; $('#heroSub').textContent = act.length ? 'You have no outstanding debt.' : 'Add an EMI or chit to get started.'; }
   const incEl = $('#msIncome'), leftEl = $('#msLeft');
   incEl.classList.toggle('add', inc == null);
   if(inc == null){ incEl.textContent = 'Add yours'; leftEl.textContent = 'Needs income'; leftEl.className = 'ms-value add'; delete lastNum.inc; delete lastNum.left; }
@@ -455,6 +477,7 @@ function renderProfile(){
       <span class="cat-name">${esc(c.name)}</span><span class="cat-count">${n ? n + ' active' : c.optional ? 'Optional' : 'No items yet'}</span>
       <span class="cat-rem">${ICON.bell}${esc(remSummary(c.reminders))}</span></button>`; }).join('');
   $('#palGrid').innerHTML = swatchesHTML(st().settings.palette);
+  drawLock();
   $('#versionSub').textContent = isNative ? `Version ${APP_VERSION}` : 'Web version · updates automatically';
   $('#checkUpdateBtn').classList.toggle('hidden', !isNative);
 }
@@ -1416,14 +1439,15 @@ function drawCoach(){
   });
 }
 /* ---------- what's new tour: after an update, point at each new feature once ---------- */
-const TOUR_VERSION = '3.1';
+const TOUR_VERSION = '3.2';
 const TOUR_30 = [
   { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish. Earn more and it moves closer.' },
   { page:'home', sel:'#upNext', title:'New: the next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
   { page:'home', sel:'#cardList .more-btn', title:'More under the arrow', text:'Tap it for Edit, Foreclose, Call, and how much is paid and left.' }
-], TOUR_31 = [
-  { page:'home', sel:'.hero:not(.clear) #heroPlan', title:'Your date now follows your income', text:'It counts half of what is left each month as extra payments. Tap here to change that.' },
-  { page:'home', sel:'#syncPill', title:'Pull down to refresh', text:'On any page, pull down from the top to get the latest. This button does the same.' }
+], CALC_STEP = { page:'home', sel:'.hero:not(.clear) #calcBtn', title:'New: debt-free calculator', text:'Choose or type what you could pay extra each month and see how soon it ends. The date follows your income too.' },
+  LOCK_STEP = { page:'profile', sel:'#lockRow', title:'New: app lock', text:'Turn it on to open Finly with your fingerprint or face.' }, TOUR_31 = [ CALC_STEP,
+  { page:'home', sel:'#syncPill', title:'Pull down to refresh', text:'On any page, pull down from the top to get the latest. This button does the same.' },
+  LOCK_STEP
 ];
 let tour = null, TOUR_STEPS = TOUR_31;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');
@@ -1432,7 +1456,7 @@ function maybeStartTour(tries = 0){
   if(!st().items.length){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
   if(needsWhatsapp() || coachStep) return;
   if(openStack.length){ if(tries < 40) setTimeout(() => maybeStartTour(tries + 1), 1000); return; }
-  TOUR_STEPS = localStorage.getItem('finly-tour') === '3.0' ? TOUR_31 : TOUR_30;   // two or three steps, never both sets
+  TOUR_STEPS = { '3.1':[CALC_STEP, LOCK_STEP], '3.0':TOUR_31 }[localStorage.getItem('finly-tour')] || TOUR_30;   // two or three steps, only what is new to them
   localStorage.setItem('finly-tour', TOUR_VERSION);
   tour = { i:0 }; drawTour();
 }
@@ -2354,6 +2378,22 @@ function openAlerts(){
   seenSig = alertSig; renderBell();
   openSheet('notifSheet');
 }
+/* ---------- app lock: this device only ---------- */
+const drawLock = () => setSwitch('lockSwitch', lockOn(user.id));
+let lockBusy = false;
+async function toggleLock(){
+  if(lockBusy) return; lockBusy = true;
+  const on = !lockOn(user.id);
+  try{
+    const s = await lockSupport();
+    if(on && s === 'no') return toast({ type:'warning', title:'Not available in this browser', body:'Use the Android app, or add Finly to your home screen from Safari or Chrome.', ms:7000 });
+    if(on && s === 'unset') return toast({ type:'warning', title:'Set up a screen lock first', body:'Add a fingerprint, face or PIN in your device settings, then turn this on.', ms:7000 });
+    const ok = await (on ? turnOnLock(user.id) : turnOffLock());
+    toast(!ok ? { type:'warning', title: on ? 'App lock is still off' : 'App lock is still on', body:'Your device didn\'t confirm it was you.' }
+      : on ? { type:'success', title:'App lock is on', body:'Finly will ask when you open it, or come back after a minute.' } : { type:'success', title:'App lock is off' });
+  }catch(e){ console.warn('App lock:', e?.name || e); toast({ type:'warning', title: on ? 'App lock is still off' : 'App lock is still on', body:'It was cancelled or timed out. Please try again.' }); }
+  finally{ lockBusy = false; drawLock(); }
+}
 async function setAlerts(on){
   if(on && isNative){
     let p = await notifyPermission();
@@ -2645,7 +2685,7 @@ async function allowUpdates(){
   if(ok){ $('#upAllow').classList.add('hidden'); delete $('#fuGo').dataset.allow; startUpdateDownload(); }
   else setUpd(null, 'Installing updates is still off. Turn on "Allow from this source" for Finly to continue.');
 }
-/** Called before the app opens, so an update shows up straight away instead of a few seconds later. */
+/** Called before the app opens, so an update shows up straight away instead of a over seconds later. */
 export const preflightUpdate = () => checkUpdates(true).catch(() => null);
 async function checkUpdates(force){
   if(!isNative) return null;   // the web version is always the latest — APK updates don't apply
@@ -2728,6 +2768,7 @@ function wire(){
   $('#plShare').addEventListener('click', sharePlan);
   $('#plSave').addEventListener('click', () => planBlob && saveImageToGallery(planBlob, `finly-plan-${planMonth}.png`));
   $('#openDevices').addEventListener('click', openDevices);
+  $('#lockRow').addEventListener('click', toggleLock);
   $('#devList').addEventListener('click', onDevicesClick);
   $('#devOthers').addEventListener('click', signOutOthers);
   $('#lPick').addEventListener('click', chooseContact);
@@ -2889,8 +2930,10 @@ function wire(){
   $('#fuGo').addEventListener('click', () => $('#fuGo').dataset.allow ? allowUpdates() : startUpdateDownload());
   $('#upAllow').addEventListener('click', allowUpdates);
   $('#upRetry').addEventListener('click', startUpdateDownload);
-  $('#heroPlan').addEventListener('click', openFree);
-  bindSeg($('#frShare'), b => setSetting({ extraShare:Number(b.dataset.s) }));
+  $('#calcBtn').addEventListener('click', openFree);
+  bindSeg($('#frShare'), b => pickExtra(b.dataset.s));
+  $('#frAmt').addEventListener('input', typeExtra);
+  $('#frAmt').addEventListener('keydown', e => { if(e.key === 'Enter') e.target.blur(); });
   $('#frIncome').addEventListener('click', () => { closeSheet('freeSheet'); setTimeout(() => openProfileSheet(true), 140); });
   initRefresh({ root:$('#app'), refresh:refreshNow, offline:() => !navigator.onLine || !syncStatus().online, blocked:() => openStack.length || tour || coachStep || forcedUpdate });
   initAccordions();

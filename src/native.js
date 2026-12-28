@@ -213,6 +213,9 @@ export async function pickContact(){
   return r.cancelled ? null : r;
 }
 export const deviceInfo = () => safe(() => System.deviceInfo(), null);
+/** App lock: is there a fingerprint, face or screen lock to ask for, and asking for it. */
+export const lockReady = () => safe(async () => (await System.lockStatus()).ready, false);
+export const nativeUnlock = () => safe(async () => (await System.unlock()).ok, false);
 
 /**
  * Downloads the update, then installs it inside the app.

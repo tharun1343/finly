@@ -23,6 +23,22 @@
 <div class="info-pop" id="infoPop" role="tooltip"></div>
 <div class="coach hidden" id="coach" aria-live="polite"><div class="coach-hole" id="coachHole"></div><div class="coach-tip" id="coachTip"><div class="coach-arrow" id="coachArrow"></div><b id="coachTitle"></b><span id="coachText"></span><div class="coach-foot hidden" id="coachFoot"><span class="coach-count" id="coachCount"></span><button type="button" class="link-btn" id="coachSkip">Skip</button><button type="button" class="btn btn-primary btn-sm" id="coachNext">Next</button></div></div></div>
 
+<div class="lock hidden" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lkTitle">
+  <div class="lk-card" id="lkMain">
+    <div class="brand-mark fu-mark"><img src="./favicon.svg" alt=""></div>
+    <h1 id="lkTitle">Finly is locked</h1>
+    <p id="lkText">Use your fingerprint, face or screen lock to open it.</p>
+    <button type="button" class="btn btn-primary btn-block" id="lkGo">Unlock</button>
+    <button type="button" class="link-btn" id="lkHelp">Can't unlock?</button>
+  </div>
+  <div class="lk-card hidden" id="lkOut">
+    <h1>Sign in again instead?</h1>
+    <p id="lkOutText"></p>
+    <button type="button" class="btn btn-primary btn-block" id="lkOutGo">Log out and sign in</button>
+    <button type="button" class="link-btn" id="lkBack">Back</button>
+  </div>
+</div>
+
 <div class="force-update hidden" id="forceUpdate" role="alertdialog" aria-labelledby="fuTitle">
   <div class="fu-card">
     <div class="brand-mark fu-mark"><img src="./favicon.svg" alt=""></div>
@@ -150,11 +166,12 @@
 <!-- ======================= APP ======================= -->
 <div class="phone hidden" id="app">
   <header class="topbar">
-    <div class="brand"><button class="hdr-avatar" id="hdrAvatar" aria-label="Open profile"><span class="pa-face" id="hdrAvatarFace"></span></button><div class="brand-text"><div class="hi" id="greeting">Hello</div><div class="name" id="hdrName"></div></div></div>
+    <div class="brand"><div class="brand-text"><div class="hi" id="greeting">Hello</div><div class="name" id="hdrName"></div></div></div>
     <div class="topbar-actions">
       <button class="sync-pill" id="syncPill" aria-label="Sync status"><svg class="sync-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 18.5H7a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.26 3.9 3.9 0 0 1-.4 7.7Z"/><path d="m9.5 13.5 2 2 3.5-3.5"/></svg><span class="sync-dot"></span><span id="syncText">Synced</span></button>
       <button class="icon-btn" id="bellBtn" aria-label="Alerts"><span class="bell-count gone" id="bellCount">0</span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
+      <button class="hdr-avatar" id="hdrAvatar" aria-label="Open profile"><span class="pa-face" id="hdrAvatarFace"></span></button>
     </div>
   </header>
 
@@ -167,11 +184,10 @@
           <div class="label-caps">Total outstanding debt</div>
           <div class="hero-value" id="heroDebt">₹0</div>
         </div>
-        <div class="hero-pill"><b id="ringPct">0%</b>repaid</div>
+        <div class="hero-side"><div class="hero-pill"><b id="ringPct">0%</b>repaid</div><button type="button" class="calc-btn" id="calcBtn" aria-label="Debt-free calculator"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4.500" y="2.500" width="15" height="19" rx="3"/><rect x="8" y="6" width="8" height="3.500" rx="1"/><path d="M8.600 13.500h.01M12 13.500h.01M15.400 13.500h.01M8.600 17.500h.01M12 17.500h.01M15.400 17.500h.01" stroke-width="2.600"/></svg></button></div>
       </div>
       <div class="road" id="road" role="group" aria-label="Debt left, month by month"></div>
-      <div class="road-foot"><span id="roadFrom"></span><span id="roadTo"></span></div>
-      <button type="button" class="hero-plan" id="heroPlan"><span class="hp-t"><span id="heroSub"></span><small id="heroHow"></small></span><svg class="hp-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+      <div class="road-foot"><span id="heroSub"></span><span id="roadTo"></span></div>
     </div>
     <div class="home-duo">
       <div class="upnext hidden" id="upNext"><div class="un-head"><b>Next 14 days</b><span id="unLeft"></span></div><div class="strip" id="strip"></div></div>
@@ -277,6 +293,10 @@
       <button class="setting-row" id="openDevices">
         <div class="setting-left"><img class="e3d set-ic" src="./e3d/1f4f2.webp" alt="" draggable="false"><div><div class="setting-label">Devices</div><div class="setting-sub" id="devicesSub">Phones and browsers signed in to your account</div></div></div>
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m9 18 6-6-6-6"/></svg>
+      </button>
+      <button class="setting-row" id="lockRow">
+        <div class="setting-left"><img class="e3d set-ic" src="./e3d/1f512.webp" alt="" draggable="false"><div><div class="setting-label">App lock</div><div class="setting-sub" id="lockSub">Open Finly with your fingerprint or face</div></div></div>
+        <span class="switch" id="lockSwitch" role="switch" aria-checked="false"></span>
       </button>
     </div>
 
@@ -576,10 +596,13 @@
 </div></div>
 
 <div class="sheet-overlay" id="freeSheet"><div class="sheet">
-  <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title">Your debt-free date</div><div class="sheet-sub">It moves with your income and what you pay extra.</div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
+  <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title">Debt-free calculator</div><div class="sheet-sub">See how soon it ends if you pay extra.</div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
   <div class="sheet-scroll">
-    <span class="flabel">How much of what's left goes to your loans?</span>
-    <div class="segmented" id="frShare" style="margin-bottom:14px"><div class="seg-thumb"></div><button class="seg-btn" data-s="0">None</button><button class="seg-btn" data-s="0.25">25%</button><button class="seg-btn" data-s="0.5">Half</button><button class="seg-btn" data-s="1">All</button></div>
+    <div class="fr-result" role="status"><div><span>Debt-free by</span><b id="frDate"></b></div><em id="frSooner"></em></div>
+    <span class="flabel">Extra to your loans each month</span>
+    <div class="segmented" id="frShare"><div class="seg-thumb"></div><button class="seg-btn" data-s="0">None</button><button class="seg-btn" data-s="0.25">25%</button><button class="seg-btn" data-s="0.5">Half</button><button class="seg-btn" data-s="1">All</button><button class="seg-btn" data-s="own">Amount</button></div>
+    <div class="fgroup hidden" id="frAmtG" style="margin:12px 0 0"><div class="money-wrap"><input id="frAmt" type="text" inputmode="decimal" enterkeyhint="done" data-money placeholder="e.g. 5,000" autocomplete="off" aria-label="Extra each month"></div><div class="ferr">Enter an amount up to ₹10,00,00,000.</div></div>
+    <p class="fhint" id="frHint" style="margin:8px 2px 14px"></p>
     <div class="calc-box" id="frCalc"></div>
     <p class="fhint" id="frNote" style="margin:0 2px 14px"></p>
   </div>

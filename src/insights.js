@@ -34,11 +34,11 @@ const isDebt = it => it.kind === 'chit' ? !!it.taken : !it.ongoing;
 
 /**
  * When everything owed is cleared: by the EMIs alone, and with extra money going in every month.
- * extra each month = share × (income − commitments still running that month), from next month on, so it grows
- * as EMIs finish. Extra money comes off the total rupee for rupee; interest saved by paying early is not counted.
+ * extra each month, from next month on = `amount` if one is given, else share × (income − commitments still running
+ * that month), which grows as EMIs finish. Extra money comes off the total rupee for rupee; interest saved by paying early is not counted.
  * Returns null without debt, else { total, months:[key], emi:[left], plan:[left], emiEnd, end } — `left` is after that month.
  */
-export function payoff(items, h, { income = null, share = 0 } = {}){
+export function payoff(items, h, { income = null, share = 0, amount = null } = {}){
   const debts = items.filter(isDebt), all = debts.flatMap(it => dues(it, '2999-12-31', h)), total = round2(all.reduce((t, d) => t + d.amount, 0));
   if(!(total > 0)) return null;
   const last = [thisMonth(), ...all.map(d => monthOf(d.date))].sort().pop(), months = [];
@@ -48,7 +48,8 @@ export function payoff(items, h, { income = null, share = 0 } = {}){
   let left = total, extra = 0; const emi = [], plan = [];
   months.forEach((k, i) => {
     left = round2(left - (byMonth[k] || 0));
-    if(i && income > 0 && share > 0) extra += share * Math.max(0, income - runs.reduce((t, r) => t + (r.end >= k ? r.cost : 0), 0));
+    if(i && amount != null) extra += amount;
+    else if(i && income > 0 && share > 0) extra += share * Math.max(0, income - runs.reduce((t, r) => t + (r.end >= k ? r.cost : 0), 0));
     emi.push(Math.max(0, left)); plan.push(Math.max(0, round2(left - extra)));
   });
   return { total, months, emi, plan, emiEnd:months.at(-1), end:months[plan.findIndex(x => x < 1)] || months.at(-1) };

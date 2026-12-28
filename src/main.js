@@ -1,12 +1,13 @@
 import './styles.css';
 import { $ } from './util.js';
-import { supabase, storedUser, loadStore, store, commitState, runSync, syncStatus, onSyncStatus, clearStore, signOut, setOnline } from './data.js';
+import { supabase, storedUser, loadStore, store, commitState, runSync, syncStatus, onSyncStatus, clearStore, signOut, setOnline, syncNow, pendingCount } from './data.js';
 import { initSheets, initNumeric, initInfo, initDateFields, toast, closeAllSheets } from './ui.js';
 import { initAuth, showAuth, showOnboarding, authBack, prefillSignin } from './auth.js';
 import { startApp, applySettings, handleBack, openItemFromNotification, onResumeApp, swatchesHTML, preflightUpdate } from './app.js';
 import { unsubscribeLive } from './cloud.js';
 import { isNative, watchNetwork, onResume, onBack, onNotificationTap, requestNotifyPermission, cancelAllReminders } from './native.js';
 import { permsNeeded, showPerms } from './perms.js';
+import { initLock, isLocked, lockOn, lockNow, forgetLock } from './lock.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let current = null, appStarted = false, loggingOut = false, pendingNotif = null;
@@ -82,6 +83,7 @@ async function logout(sessionExpired, reason){
   loggingOut = true;
   unsubscribeLive();
   const id = current?.id;
+  forgetLock();
   await cancelAllReminders();
   await signOut();
   if(id) clearStore(id);
@@ -114,15 +116,25 @@ function boot(){
   supabase.auth.onAuthStateChange(event => { if(event === 'SIGNED_OUT' && current && !loggingOut) logout(true); });
   watchNetwork(online => setOnline(online));
   onResume(() => { if(appStarted) onResumeApp(); });
-  onBack(() => (appStarted ? handleBack() : authBack()));
+  onBack(() => (isLocked() ? false : appStarted ? handleBack() : authBack()));
+  initLock({ uid:() => appStarted ? current?.id : null, out:() => logout(false), warn:unsavedWarning });
   onNotificationTap(id => { if(appStarted) openItemFromNotification(id); else pendingNotif = id; });
 
   // check for an update before opening, so it appears immediately (at most a 3 s wait on the splash)
   const ready = isNative && navigator.onLine ? Promise.race([preflightUpdate(), sleep(3000)]) : Promise.resolve();
   ready.then(openApp);
 }
-function openApp(){
+/** Before logging out from the lock screen: upload what is still waiting, and say so if some of it can't go. */
+async function unsavedWarning(){
+  if(pendingCount()) await Promise.race([syncNow(), sleep(8000)]).catch(() => {});
+  const n = pendingCount(); return n ? `${n} change${n > 1 ? 's are' : ' is'} not backed up yet and will be lost. Connect to the internet first, then try again.` : '';
+}
+async function openApp(){
   const u = storedUser();
+  if(u && lockOn(u.id)){
+    current = u; loadStore(u.id); applySettings();   // only to show the lock in your colours; nothing is drawn until it opens
+    if(await lockNow() === 'out'){ await logout(false); hideBoot(); return; }
+  }
   if(u) enter(u);
   else if(permsNeeded()){ hideBoot(); showPerms(showAuth).then(() => showAuth('welcome')); }
   else { showAuth('welcome'); hideBoot(); }
