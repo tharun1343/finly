@@ -52,7 +52,7 @@ export async function signOut(){
 }
 
 /* ---------------- local store ---------------- */
-export const DEFAULT_SETTINGS = { name:'', income:null, theme:'dark', text:'md', alertsOn:true, palette:'mono', onboarded:false, banks:[],
+export const DEFAULT_SETTINGS = { name:'', income:null, theme:'dark', text:'md', alertsOn:true, extraShare:.5, palette:'mono', onboarded:false, banks:[],
   company:'', dob:'', pin:'', city:'', state:'', avatar:null, bold:false, whatsapp:'' };
 const sub = (id, name, emoji) => ({ id, name, emoji });
 /** Default types for the built-in bill categories. */
@@ -221,6 +221,14 @@ export async function runSync(){
     if(moved() && store.uid) rerun = true;
     if(rerun){ rerun = false; scheduleSync(200); }
   }
+}
+
+/** Sync right now and say how it went. A sync already on its way is allowed to finish first, then a fresh one runs. */
+export async function syncNow(){
+  clearTimeout(timer);
+  while(running) await new Promise(r => { const off = onSyncStatus(s => { if(!s.running){ off(); r(); } }); });
+  await runSync();
+  return syncStatus();
 }
 
 function applyRemote(r){
