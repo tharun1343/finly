@@ -1,10 +1,11 @@
 import { $, $$, esc, ICON, T, refreshToday, parseISO, toISO, addDays, addMonths, dayNum, diffDays, fmtDate, fmtShort, fmtMonth, fmtMoney, round2, uid, clone, num, isInt, reduceMotion, ago } from './util.js';
 import { PALETTES, CATS, TOKEN_MAP, paletteVars, palKey } from './palettes.js';
-import { debtPath, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
-import { store, commitState, replaceState, onSyncStatus, syncStatus, scheduleSync, runSync, onRemoteChanges, pendingCount, queueFileDelete, clearFileDelete, dueFileDeletes, onAfterSync } from './data.js';
+import { payoff, roadColumns, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
+import { store, commitState, replaceState, onSyncStatus, syncStatus, scheduleSync, runSync, onRemoteChanges, syncNow, pendingCount, queueFileDelete, clearFileDelete, dueFileDeletes, onAfterSync } from './data.js';
 import { MAX_FILES, prepareFile, putLocal, thumbUrl, openAttachment, openBlob, syncFiles, FileError } from './files.js';
 import { toast, openSheet, closeSheet, confirmBox, setInvalid, showAlert, clearForm, scrollToError, setBusy, bindSwitch, setSwitch, isOn,
   moveThumb, bindSeg, moveAllThumbs, openStack, skel, setNum, bindNumeric, enhanceSelect, setSelect, setSelectIcons, makeReminderPicker, remSummary, withTransition, flip, handleBackInOverlays, footShadow, fmtNumInput } from './ui.js';
+import { initRefresh, showRefresh } from './refresh.js';
 import { isNative, APP_VERSION, APK_URL, setBarsStyle, scheduleReminders, notifyPermission, requestNotifyPermission, saveFile, checkForUpdate, openExternal, notifyUpdate, prepareUpdateChannel, testNotification,
   canInstallUpdates, allowInstallUpdates, downloadAndInstall, pickContact, schedulePlanNotice, saveToGallery,
   reliabilityStatus, askBatteryUnrestricted, openAppSettings, openNotificationSettings } from './native.js';
@@ -229,14 +230,38 @@ function renderAvatar(){
 
 const FLAG = `<svg class="road-flag" viewBox="0 0 44 56" aria-hidden="true"><defs><linearGradient id="fgc" x1="0" y1="0" x2="1" y2=".5"><stop offset="0" stop-color="#7CF0B9"/><stop offset=".45" stop-color="#2FC583"/><stop offset="1" stop-color="#12935B"/></linearGradient><linearGradient id="fgp" x1="0" x2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8E8E98"/></linearGradient></defs>
   <ellipse cx="11" cy="52.5" rx="10" ry="3" fill="#000" opacity=".4"/><path d="M11 7c8-5 13 4 27-1.500v21C24 32 19 23 11 28Z" fill="#0A6B41" transform="translate(1.500 2)"/><path d="M11 7c8-5 13 4 27-1.500v21C24 32 19 23 11 28Z" fill="url(#fgc)"/><rect x="8" y="3" width="4.600" height="49" rx="2.300" fill="url(#fgp)"/></svg>`;
-/** Debt left, month by month, as steps down to the finish flag. */
-function renderRoad(t){
-  const steps = debtPath(activeItems().filter(i => !paidByOther(i)), H), top = steps[0]?.left || 1;
-  setHTML($('#road'), steps.slice(0, -1).map((x, i) => { const say = i ? `${fmtMoney(x.left)} left after ${fmtMonth(x.key + '-01')}` : `${fmtMoney(x.left)} to pay today`;
-    return `<button type="button" class="step ${i ? '' : 'now'}" style="--h:${Math.max(3, x.left / top * 100).toFixed(1)};--i:${i}" data-info="${say}" aria-label="${say}"></button>`; }).join('')
-    + FLAG);
+const monYear = key => fmtMonth(key + '-01');
+/** The debt-free date at an income: what is left after commitments, the share of it that goes to the loans, and when that clears everything. */
+function freePlan(income = st().settings.income, share = st().settings.extraShare ?? .5){
+  const out = Math.round(totals().monthly), left = income == null ? null : income - out, extra = Math.round(Math.max(0, left || 0) * share);
+  const p = payoff(activeItems().filter(i => !paidByOther(i)), H, { income, share });
+  return p && { ...p, income, share, out, left, extra, faster: p.end < p.emiEnd, sooner: p.months.length - 1 - p.months.indexOf(p.end) };
+}
+const spanText = n => { const y = Math.floor(n / 12), m = n % 12; return [y && `${y} year${y > 1 ? 's' : ''}`, m && `${m} month${m > 1 ? 's' : ''}`].filter(Boolean).join(' '); };
+/** Debt left over time as steps down to the flag. Behind them, faint: how it would go with the EMIs alone. */
+function renderRoad(){
+  const p = freePlan(), { at, cols } = roadColumns(p);
+  setHTML($('#road'), cols.map((x, i) => { const when = x.key ? `after ${monYear(x.key)}` : 'to pay today', done = x.w <= 0;
+    const say = !x.key ? `${fmtMoney(p.total)} to pay today` : `${done ? 'Nothing' : fmtMoney(x.plan)} left ${when}${p.faster ? `. With EMIs alone: ${fmtMoney(x.emi)}` : ''}`;
+    return `<button type="button" class="step ${i ? '' : 'now'}" style="--i:${i}" data-info="${say}" aria-label="${say}">${p.faster && i ? `<i class="ghost" style="--h:${Math.max(2, x.emi / p.total * 100).toFixed(1)}"></i>` : ''}${done ? '' : `<i class="solid" style="--h:${Math.max(3, x.plan / p.total * 100).toFixed(1)};--w:${Math.max(.2, x.w).toFixed(2)}"></i>`}</button>`; }).join('')
+    + FLAG.replace('<svg ', `<svg style="--at:${at.toFixed(4)}" `));
   $('#roadFrom').textContent = 'Now';
-  $('#heroSub').innerHTML = `Debt-free by <b>${fmtMonth(t.lastEnd)}</b>`;
+  $('#roadTo').textContent = p.faster ? `${monYear(p.emiEnd)}, EMIs alone` : monYear(p.emiEnd);
+  $('#heroSub').innerHTML = `Debt-free by <b>${monYear(p.end)}</b>`;
+  $('#heroHow').textContent = p.income == null ? 'Add your income to see a faster date' : p.faster ? (p.extra ? `Starting with ${fmtMoney(p.extra)} extra a month` : 'If you pay extra once some EMIs end') : p.left <= 0 ? 'With EMIs alone. Nothing is left over to pay extra' : 'With your EMIs alone';
+  if($('#freeSheet').classList.contains('show')) drawFree();
+}
+/* ---------- how the date is worked out, and how much of what's left goes to the loans ---------- */
+function openFree(){ if(st().settings.income == null) return openProfileSheet(true); drawFree(); openSheet('freeSheet'); requestAnimationFrame(() => moveThumb($('#frShare'))); }
+function drawFree(){
+  const p = freePlan(); if(!p) return;
+  $$('#frShare .seg-btn').forEach(b => b.classList.toggle('sel', Number(b.dataset.s) === p.share));
+  const line = (a, b, cls = '') => `<div class="calc-line ${cls}"><span>${a}</span><b>${b}</b></div>`;
+  $('#frCalc').innerHTML = line('Income', fmtMoney(p.income)) + line('Commitments', `− ${fmtMoney(p.out)}`) + line('Left each month', `<span class="${p.left < 0 ? 'neg' : ''}">${fmtMoney(p.left)}</span>`)
+    + line(p.faster ? 'Extra to your loans, to start with' : 'Extra to your loans', p.extra ? `<span class="pos">${fmtMoney(p.extra)} a month</span>` : 'None') + line('With EMIs alone', monYear(p.emiEnd))
+    + line('Debt-free by', monYear(p.end), 'total') + (p.sooner ? line('', `<span class="pos">${spanText(p.sooner)} sooner</span>`) : '');
+  $('#frNote').textContent = 'As each EMI ends, its money is counted too, so the extra grows. Paying early can also save interest, which is not counted here. Some banks charge a fee for it, so ask yours first. For a chit, extra means money kept aside for the rounds left.';
+  footShadow($('#freeSheet'));
 }
 /** The next two weeks: days with money due stand out; tap one to jump to it. */
 function renderUpNext(){
@@ -262,9 +287,10 @@ function renderHome(){
   countTo($('#heroDebt'), 'debt', t.debt);
   $('#ringPct').textContent = t.repaidPct + '%';
   $('#hero').classList.toggle('clear', !t.debt && !firstLoad());
-  if(t.debt) renderRoad(t);
+  $('#heroPlan').disabled = !t.debt;
+  if(t.debt) renderRoad();
   else { if(firstLoad()) setHTML($('#road'), `<div class="skel-steps">${[96, 86, 76, 66, 57, 48, 39, 31, 23, 16].map(h => `<span class="skel" style="height:${h}%"></span>`).join('')}</div>`);
-    $('#roadFrom').textContent = ''; $('#heroSub').textContent = act.length ? 'You have no outstanding debt.' : 'Add an EMI or chit to get started.'; }
+    $('#roadFrom').textContent = $('#roadTo').textContent = $('#heroHow').textContent = ''; $('#heroSub').textContent = act.length ? 'You have no outstanding debt.' : 'Add an EMI or chit to get started.'; }
   const incEl = $('#msIncome'), leftEl = $('#msLeft');
   incEl.classList.toggle('add', inc == null);
   if(inc == null){ incEl.textContent = 'Add yours'; leftEl.textContent = 'Needs income'; leftEl.className = 'ms-value add'; delete lastNum.inc; delete lastNum.left; }
@@ -283,14 +309,13 @@ function renderHome(){
   list.sort(sortMode === 'due' ? (a, b) => dayNum(nextDue(a)) - dayNum(nextDue(b)) : (a, b) => amt(b) - amt(a));
   $('#activeCount').textContent = list.length || '';
   $('#sortBtn').classList.toggle('hidden', list.length < 2);
-  // sorted by date, the list is split by how soon something needs you
+  // sorted by date, the list is split by how soon something needs you: one group under the other, each using the full width
   let n = 0;
   const cards = xs => xs.map(it => it.kind === 'chit' ? chitCompact(it, n++) : billCard(it, n++)).join('');
   const groups = sortMode !== 'due' ? [] : [['late', 'Late', it => away(it) < 0], ['soon', 'Next 7 days', it => away(it) >= 0 && away(it) <= 7], ['', 'Later', it => away(it) > 7]].map(([cls, title, f]) => [cls, title, list.filter(f)]).filter(g => g[2].length);
   const head = ([cls, title, xs]) => { const sum = xs.filter(i => !paidByOther(i)).reduce((t_, it) => t_ + amt(it), 0); return `<div class="grp ${cls}"><b>${title}</b><span>${sum ? fmtMoney(sum) : ''}</span></div>`; };
-  $('#cardList').dataset.groups = groups.length;
-  setHTML($('#cardList'), firstLoad() && !act.length ? skel.cards(3)
-    : list.length ? (groups.length ? groups.map(g => `<section class="grp-col g-${g[0] || 'later'}">${head(g)}${cards(g[2])}</section>`).join('') : cards(list))
+  setHTML($('#cardList'), firstLoad() && !act.length ? `<div class="fill">${skel.cards(3)}</div>`
+    : list.length ? (groups.length ? groups.map(g => `<section class="grp-row">${head(g)}<div class="fill">${cards(g[2])}</div></section>`).join('') : `<div class="fill">${cards(list)}</div>`)
     : `<div class="empty"><div class="em">${e3d('🗂️')}</div><b>Nothing tracked yet</b>Add your EMIs, bills and chit funds to see what's due and when you'll be debt-free.
        <div class="empty-actions"><button class="btn btn-primary btn-sm" data-empty="bill">Add EMI or bill</button><button class="btn btn-secondary btn-sm" data-empty="chit">Add chit fund</button></div></div>`);
 }
@@ -403,7 +428,7 @@ function renderWallet(){
   const all = activeItems().filter(i => i.kind === 'chit'), saving = all.filter(i => !i.taken), debt = all.filter(i => i.taken);
   $('#cfAll').textContent = all.length || ''; $('#cfSave').textContent = saving.length || ''; $('#cfDebt').textContent = debt.length || '';
   const chits = chitFilter === 'save' ? saving : chitFilter === 'debt' ? debt : all;
-  setHTML($('#chitList'), chits.length ? chits.map(chitDetail).join('') : firstLoad() ? skel.cards(1)
+  setHTML($('#chitList'), chits.length ? `<div class="fill two">${chits.map(chitDetail).join('')}</div>` : firstLoad() ? skel.cards(1)
     : all.length ? `<div class="empty"><div class="em">${e3d(chitFilter === 'debt' ? '🎉' : '🤝')}</div><b>${chitFilter === 'debt' ? 'No chits taken yet' : 'No chits in savings'}</b>${chitFilter === 'debt' ? 'Chits move here once you take the pot.' : 'Every active chit has been taken.'}</div>`
     : `<div class="empty"><div class="em">${e3d('🤝')}</div><b>No active chit funds</b>Tap + to add one.</div>`);
   const cl = closedItems();
@@ -1391,19 +1416,23 @@ function drawCoach(){
   });
 }
 /* ---------- what's new tour: after an update, point at each new feature once ---------- */
-const TOUR_VERSION = '3.0';
-const TOUR_STEPS = [
-  { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish.' },
+const TOUR_VERSION = '3.1';
+const TOUR_30 = [
+  { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish. Earn more and it moves closer.' },
   { page:'home', sel:'#upNext', title:'New: the next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
   { page:'home', sel:'#cardList .more-btn', title:'More under the arrow', text:'Tap it for Edit, Foreclose, Call, and how much is paid and left.' }
+], TOUR_31 = [
+  { page:'home', sel:'.hero:not(.clear) #heroPlan', title:'Your date now follows your income', text:'It counts half of what is left each month as extra payments. Tap here to change that.' },
+  { page:'home', sel:'#syncPill', title:'Pull down to refresh', text:'On any page, pull down from the top to get the latest. This button does the same.' }
 ];
-let tour = null;
+let tour = null, TOUR_STEPS = TOUR_31;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');
 function maybeStartTour(tries = 0){
   if(localStorage.getItem('finly-tour') === TOUR_VERSION) return;
   if(!st().items.length){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
   if(needsWhatsapp() || coachStep) return;
   if(openStack.length){ if(tries < 40) setTimeout(() => maybeStartTour(tries + 1), 1000); return; }
+  TOUR_STEPS = localStorage.getItem('finly-tour') === '3.0' ? TOUR_31 : TOUR_30;   // two or three steps, never both sets
   localStorage.setItem('finly-tour', TOUR_VERSION);
   tour = { i:0 }; drawTour();
 }
@@ -1845,8 +1874,8 @@ function renderLedger(){
   const list = act.filter(i => lgFilter === 'all' || i.dir === lgFilter)
     .sort((a, b) => (lendDue(a) ? dayNum(lendDue(a)) : 1e9) - (lendDue(b) ? dayNum(lendDue(b)) : 1e9) || dayNum(b.date) - dayNum(a.date));
   const reqs = pendingShares(), preqs = payRequests(), nreq = reqs.length + preqs.length;
-  setHTML($('#lgList'), (nreq ? `<div class="req-head">Requests <small>(${nreq})</small></div>` + reqs.map(requestCard).join('') + preqs.map(payRequestCard).join('') : '') + (list.length ? list.map(lendCard).join('')
-    : firstLoad() || (sharesBusy && !sharesFetched && !shares.length && !act.length) ? skel.cards(2)
+  setHTML($('#lgList'), (nreq ? `<div class="req-head">Requests <small>(${nreq})</small></div>` + `<div class="fill">${reqs.map(requestCard).join('')}${preqs.map(payRequestCard).join('')}</div>` : '') + (list.length ? `<div class="fill">${list.map(lendCard).join('')}</div>`
+    : firstLoad() || (sharesBusy && !sharesFetched && !shares.length && !act.length) ? `<div class="fill">${skel.cards(2)}</div>`
     : `<div class="empty"><div class="em">${e3d('⚖️')}</div><b>${act.length ? 'Nothing here' : 'No money lent or borrowed'}</b>Keep track of money you gave someone or borrowed, with interest if any.
        <div class="empty-actions"><button class="btn btn-primary btn-sm" data-lnew="lent">I gave money</button><button class="btn btn-secondary btn-sm" data-lnew="borrowed">I borrowed money</button></div></div>`));
   const done = lends().filter(i => i.status === 'closed').sort((a, b) => dayNum(b.closedOn) - dayNum(a.closedOn));
@@ -2190,8 +2219,9 @@ function saveProfile(){
   if(bad){ showAlert('pfAlert', `Please fix ${bad} highlighted field${bad > 1 ? 's' : ''}.`); scrollToError('profileSheet'); return; }
   closeSheet('profileSheet');
   const state = pin && pin === pinState.pin ? pinState.state : (pin === st().settings.pin ? st().settings.state : '');
-  const phoneChanged = phone !== st().settings.whatsapp;
-  commit(() => Object.assign(st().settings, { name, income: inc, company, dob, pin, city, state, whatsapp: phone }), { type:'success', title:'Profile saved' });
+  const phoneChanged = phone !== st().settings.whatsapp, was = freePlan(), will = inc !== st().settings.income && freePlan(inc);
+  commit(() => Object.assign(st().settings, { name, income: inc, company, dob, pin, city, state, whatsapp: phone }), { type:'success', title:'Profile saved',
+    body: !will || !was ? '' : will.end === was.end ? `Debt-free date stays ${monYear(will.end)}` : `Debt-free by ${monYear(will.end)}, was ${monYear(was.end)}` });
   if(phoneChanged) pushProfile(true);
   afterWhatsappSaved();
 }
@@ -2846,7 +2876,7 @@ function wire(){
     await setAlerts(!st().settings.alertsOn); refreshNotifyStatus();
   });
   $('#boldRow').addEventListener('click', () => setSetting({ bold: !st().settings.bold }));
-  $('#syncPill').addEventListener('click', () => { if(syncStatus().error === 'auth') return onLogout(true); if(page !== 'home') go('home'); runSync(); });
+  $('#syncPill').addEventListener('click', () => { if(syncStatus().error === 'auth') return onLogout(true); showRefresh(); });
   $('#syncNowBtn').addEventListener('click', () => { if(!syncStatus().online) return toast({ type:'warning', title:'You\'re offline', body:'Changes are saved on this phone and will upload when you reconnect.' }); runSync(); });
   $('#checkUpdateBtn').addEventListener('click', async () => {
     const btn = $('#checkUpdateBtn'); setBusy(btn, true, 'Checking…');
@@ -2859,6 +2889,10 @@ function wire(){
   $('#fuGo').addEventListener('click', () => $('#fuGo').dataset.allow ? allowUpdates() : startUpdateDownload());
   $('#upAllow').addEventListener('click', allowUpdates);
   $('#upRetry').addEventListener('click', startUpdateDownload);
+  $('#heroPlan').addEventListener('click', openFree);
+  bindSeg($('#frShare'), b => setSetting({ extraShare:Number(b.dataset.s) }));
+  $('#frIncome').addEventListener('click', () => { closeSheet('freeSheet'); setTimeout(() => openProfileSheet(true), 140); });
+  initRefresh({ root:$('#app'), refresh:refreshNow, offline:() => !navigator.onLine || !syncStatus().online, blocked:() => openStack.length || tour || coachStep || forcedUpdate });
   initAccordions();
   $('#newBankBtn').addEventListener('click', () => openBankSheet(null));
   $('#bankList').addEventListener('click', e => { if(e.target.closest('[data-add-bank]')) return openBankSheet(null); const r = e.target.closest('[data-bank]'); if(r) openBankSheet(bankById(r.dataset.bank)); });
@@ -2929,6 +2963,16 @@ export function startApp(u, { logout }){
   liveTimer = setInterval(() => { if(document.hidden || !navigator.onLine) return; refreshShares(); checkUpdates(false).catch(() => {}); renderBell(); }, 60e3);
   schedulePlanNotice(st().settings.alertsOn);
   setTimeout(() => { if(needsWhatsapp()) startCoach(); else { setTimeout(() => maybeStartTour(), 900); setTimeout(maybeAskReliability, 1500); } }, 1400);
+}
+/** The sync button and pulling down: bring in the latest and redraw where you are. The page and its scroll position stay as they were. */
+async function refreshNow(){
+  refreshToday();
+  const s = await Promise.race([syncNow(), new Promise(r => setTimeout(r, 20000, { error:'slow' }))]);
+  if(s.error === 'auth'){ setTimeout(() => onLogout(true), 0); return 'gone'; }
+  if(s.error) return s.error === 'slow' ? 'slow' : s.online ? 'error' : 'offline';
+  refreshShares(); checkUpdates(false).catch(() => {});
+  render(); scheduleReminders(reminderPlan);
+  return 'done';
 }
 let lastResume = 0;
 export function onResumeApp(){

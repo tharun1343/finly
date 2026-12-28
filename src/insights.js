@@ -33,18 +33,31 @@ export function endDate(it, h){
 const isDebt = it => it.kind === 'chit' ? !!it.taken : !it.ongoing;
 
 /**
- * Debt left after each month until it reaches zero, thinned to at most `max` steps.
- * [{ key:'2026-12', left }] — the first is today, the last is the month it hits zero.
+ * When everything owed is cleared: by the EMIs alone, and with extra money going in every month.
+ * extra each month = share × (income − commitments still running that month), from next month on, so it grows
+ * as EMIs finish. Extra money comes off the total rupee for rupee; interest saved by paying early is not counted.
+ * Returns null without debt, else { total, months:[key], emi:[left], plan:[left], emiEnd, end } — `left` is after that month.
  */
-export function debtPath(items, h, max = 13){
-  const debts = items.filter(isDebt); if(!debts.length) return [];
-  const last = debts.map(it => endDate(it, h)).filter(Boolean).sort().pop(); if(!last) return [];
-  const all = debts.flatMap(it => dues(it, last, h)), total = all.reduce((t, d) => t + d.amount, 0); if(!(total > 0)) return [];
-  const months = []; for(let k = thisMonth(); k <= monthOf(last) && months.length < 600; k = shiftMonth(k, 1)) months.push(k);
-  const after = k => { const e = dayNum(monthEnd(k)); return round2(all.reduce((t, d) => t + (dayNum(d.date) > e ? d.amount : 0), 0)); };
-  const n = Math.min(max - 1, months.length), out = [{ key:null, left:round2(total) }];
-  for(let i = 1; i <= n; i++){ const key = months[Math.round(i * months.length / n) - 1]; out.push({ key, left:after(key) }); }
-  return out;
+export function payoff(items, h, { income = null, share = 0 } = {}){
+  const debts = items.filter(isDebt), all = debts.flatMap(it => dues(it, '2999-12-31', h)), total = round2(all.reduce((t, d) => t + d.amount, 0));
+  if(!(total > 0)) return null;
+  const last = [thisMonth(), ...all.map(d => monthOf(d.date))].sort().pop(), months = [];
+  for(let k = thisMonth(); k <= last && months.length < 1200; k = shiftMonth(k, 1)) months.push(k);
+  const byMonth = {}; for(const d of all){ const k = monthOf(d.date) < months[0] ? months[0] : monthOf(d.date); byMonth[k] = (byMonth[k] || 0) + d.amount; }
+  const runs = items.map(it => ({ cost: it.kind === 'chit' ? it.installment / it.interval : it.amount / h.ev(it), end: endDate(it, h)?.slice(0, 7) || '9999-12' }));
+  let left = total, extra = 0; const emi = [], plan = [];
+  months.forEach((k, i) => {
+    left = round2(left - (byMonth[k] || 0));
+    if(i && income > 0 && share > 0) extra += share * Math.max(0, income - runs.reduce((t, r) => t + (r.end >= k ? r.cost : 0), 0));
+    emi.push(Math.max(0, left)); plan.push(Math.max(0, round2(left - extra)));
+  });
+  return { total, months, emi, plan, emiEnd:months.at(-1), end:months[plan.findIndex(x => x < 1)] || months.at(-1) };
+}
+/** The payoff as at most `max` columns on one time line: [{ key, emi, plan, w }], w = how much of the column the plan still needs (0–1). */
+export function roadColumns(p, max = 12){
+  const M = p.months.length, n = Math.min(max, M), stop = p.months.indexOf(p.end) + 1;
+  return { at: stop / M, cols: Array.from({ length:n }, (_, i) => { const a = i * M / n, m = Math.floor(a);
+    return { key: m ? p.months[m - 1] : null, emi: m ? p.emi[m - 1] : p.total, plan: m ? p.plan[m - 1] : p.total, w: Math.max(0, Math.min(1, (stop - a) * n / M)) }; }) };
 }
 
 /** This month in money: already paid, and what is still due (late ones included). */

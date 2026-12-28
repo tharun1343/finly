@@ -19,6 +19,7 @@
 
 <div class="boot" id="boot"><div class="boot-coin"><div class="brand-mark"><img src="./favicon.svg" alt="Finly"></div></div><div class="boot-shadow"></div><div class="boot-msg" id="bootMsg" role="status"></div></div>
 <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+<div class="ptr" id="ptr" role="status"><span class="ptr-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="ptr-ic" id="ptrIc" aria-hidden="true"></span><b id="ptrText"></b></div>
 <div class="info-pop" id="infoPop" role="tooltip"></div>
 <div class="coach hidden" id="coach" aria-live="polite"><div class="coach-hole" id="coachHole"></div><div class="coach-tip" id="coachTip"><div class="coach-arrow" id="coachArrow"></div><b id="coachTitle"></b><span id="coachText"></span><div class="coach-foot hidden" id="coachFoot"><span class="coach-count" id="coachCount"></span><button type="button" class="link-btn" id="coachSkip">Skip</button><button type="button" class="btn btn-primary btn-sm" id="coachNext">Next</button></div></div></div>
 
@@ -169,7 +170,8 @@
         <div class="hero-pill"><b id="ringPct">0%</b>repaid</div>
       </div>
       <div class="road" id="road" role="group" aria-label="Debt left, month by month"></div>
-      <div class="road-foot"><span id="roadFrom"></span><span id="heroSub"></span></div>
+      <div class="road-foot"><span id="roadFrom"></span><span id="roadTo"></span></div>
+      <button type="button" class="hero-plan" id="heroPlan"><span class="hp-t"><span id="heroSub"></span><small id="heroHow"></small></span><svg class="hp-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
     </div>
     <div class="home-duo">
       <div class="upnext hidden" id="upNext"><div class="un-head"><b>Next 14 days</b><span id="unLeft"></span></div><div class="strip" id="strip"></div></div>
@@ -199,7 +201,7 @@
     <div class="segmented" id="lgFilter" style="margin-bottom:14px"><div class="seg-thumb"></div><button class="seg-btn sel" data-f="all">All</button><button class="seg-btn" data-f="lent">I gave</button><button class="seg-btn" data-f="borrowed">I borrowed</button></div>
     <div class="card-list" id="lgList"></div>
     <div class="section-head" id="lgClosedHead"><div class="section-title">Settled <small id="lgClosedCount"></small></div></div>
-    <div class="closed-list" id="lgClosedList"></div>
+    <div class="closed-list fill" id="lgClosedList"></div>
   </section>
 
   <section class="screen" id="screen-stats">
@@ -252,7 +254,7 @@
     <div class="segmented" id="chitFilter" style="margin-bottom:14px"><div class="seg-thumb"></div><button class="seg-btn sel" data-f="all">All <span class="seg-n" id="cfAll"></span></button><button class="seg-btn" data-f="save">Savings <span class="seg-n" id="cfSave"></span></button><button class="seg-btn" data-f="debt">Debt <span class="seg-n" id="cfDebt"></span></button></div>
     <div id="chitList"></div>
     <div class="section-head" id="closedHead"><div class="section-title">Closed <small id="closedCount"></small></div></div>
-    <div class="closed-list" id="closedList"></div>
+    <div class="closed-list fill" id="closedList"></div>
   </section>
 
   <!-- PROFILE -->
@@ -571,6 +573,17 @@
 <div class="sheet-overlay" id="notifSheet"><div class="sheet">
   <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title">Coming up</div><div class="sheet-sub" id="notifSub"></div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
   <div class="sheet-scroll no-foot" id="notifList"></div>
+</div></div>
+
+<div class="sheet-overlay" id="freeSheet"><div class="sheet">
+  <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title">Your debt-free date</div><div class="sheet-sub">It moves with your income and what you pay extra.</div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
+  <div class="sheet-scroll">
+    <span class="flabel">How much of what's left goes to your loans?</span>
+    <div class="segmented" id="frShare" style="margin-bottom:14px"><div class="seg-thumb"></div><button class="seg-btn" data-s="0">None</button><button class="seg-btn" data-s="0.25">25%</button><button class="seg-btn" data-s="0.5">Half</button><button class="seg-btn" data-s="1">All</button></div>
+    <div class="calc-box" id="frCalc"></div>
+    <p class="fhint" id="frNote" style="margin:0 2px 14px"></p>
+  </div>
+  <div class="sheet-foot"><button class="btn btn-secondary btn-grow" id="frIncome">Change income</button><button class="btn btn-primary btn-grow" data-close>Done</button></div>
 </div></div>
 
 <div class="sheet-overlay" id="howSheet"><div class="sheet">
