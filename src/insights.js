@@ -1,4 +1,5 @@
 import { T, parseISO, toISO, dayNum, addMonths, round2 } from './util.js';
+import { amountAt, usualAmount, paidCount } from './emi.js';
 
 /* What the numbers mean over time. Everything here is worked out from the entries themselves:
    nothing is estimated beyond "each payment is made on its date". */
@@ -18,8 +19,8 @@ export function dues(it, until, h){
     for(let r = it.roundsDone + 1; r <= it.members; r++){ const date = r === it.roundsDone + 1 ? h.nextDue(it) : h.roundDate(it, r); if(dayNum(date) > end) break; out.push({ date, amount:it.installment }); }
     return out;
   }
-  let date = it.due, left = it.ongoing ? Infinity : it.tenureLeft;
-  while(left > 0 && dayNum(date) <= end){ out.push({ date, amount:it.amount }); date = addMonths(date, h.ev(it), it.anchorDay); left--; }
+  let date = it.due, left = it.ongoing ? Infinity : it.tenureLeft, n = paidCount(it);
+  while(left > 0 && dayNum(date) <= end){ out.push({ date, amount: it.ongoing ? it.amount : amountAt(it, ++n) }); date = addMonths(date, h.ev(it), it.anchorDay); left--; }
   return out;
 }
 
@@ -44,12 +45,13 @@ export function payoff(items, h, { income = null, share = 0, amount = null } = {
   const last = [thisMonth(), ...all.map(d => monthOf(d.date))].sort().pop(), months = [];
   for(let k = thisMonth(); k <= last && months.length < 1200; k = shiftMonth(k, 1)) months.push(k);
   const byMonth = {}; for(const d of all){ const k = monthOf(d.date) < months[0] ? months[0] : monthOf(d.date); byMonth[k] = (byMonth[k] || 0) + d.amount; }
-  const runs = items.map(it => ({ cost: it.kind === 'chit' ? it.installment / it.interval : it.amount / h.ev(it), end: endDate(it, h)?.slice(0, 7) || '9999-12' }));
+  const gap = (a, b) => { const [y, m] = a.split('-').map(Number), [Y, M] = b.split('-').map(Number); return (Y - y) * 12 + M - m; };
+  const runs = items.map(it => ({ cost: k => it.kind === 'chit' ? it.installment / it.interval : usualAmount(it, it.amounts ? Math.max(0, Math.floor(gap(monthOf(it.due), k) / h.ev(it))) : 0) / h.ev(it), end: endDate(it, h)?.slice(0, 7) || '9999-12' }));
   let left = total, extra = 0; const emi = [], plan = [];
   months.forEach((k, i) => {
     left = round2(left - (byMonth[k] || 0));
     if(i && amount != null) extra += amount;
-    else if(i && income > 0 && share > 0) extra += share * Math.max(0, income - runs.reduce((t, r) => t + (r.end >= k ? r.cost : 0), 0));
+    else if(i && income > 0 && share > 0) extra += share * Math.max(0, income - runs.reduce((t, r) => t + (r.end >= k ? r.cost(k) : 0), 0));
     emi.push(Math.max(0, left)); plan.push(Math.max(0, round2(left - extra)));
   });
   return { total, months, emi, plan, emiEnd:months.at(-1), end:months[plan.findIndex(x => x < 1)] || months.at(-1) };
@@ -92,7 +94,7 @@ export function endings(items, h){
   return items.map(it => ({ it, end:endDate(it, h) })).filter(x => x.end).sort((a, b) => dayNum(a.end) - dayNum(b.end))
     .map(x => ({ ...x, togo: x.it.kind === 'chit' ? x.it.members - x.it.roundsDone : x.it.tenureLeft,
       pct: x.it.kind === 'chit' ? Math.round(x.it.roundsDone / x.it.members * 100) : Math.round((x.it.tenureTotal - x.it.tenureLeft) / x.it.tenureTotal * 100),
-      frees: x.it.kind === 'chit' ? x.it.installment / x.it.interval : x.it.amount / h.ev(x.it) }));
+      frees: x.it.kind === 'chit' ? x.it.installment / x.it.interval : usualAmount(x.it, x.it.tenureLeft - 1) / h.ev(x.it) }));
 }
 
 /** The next `n` days from today, each with what falls on it. `list` = [{ id, date, amount }] */

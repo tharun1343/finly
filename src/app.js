@@ -1,6 +1,7 @@
 import { $, $$, esc, ICON, T, refreshToday, parseISO, toISO, addDays, addMonths, dayNum, diffDays, fmtDate, fmtShort, fmtMonth, fmtMoney, round2, uid, clone, num, isInt, reduceMotion, ago } from './util.js';
 import { PALETTES, CATS, TOKEN_MAP, paletteVars, palKey } from './palettes.js';
-import { payoff, roadColumns, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
+import { dues, payoff, roadColumns, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
+import { nextAmount, usualAmount, leftAmount, feeDue, paidCount } from './emi.js';
 import { store, commitState, replaceState, onSyncStatus, syncStatus, scheduleSync, runSync, onRemoteChanges, syncNow, pendingCount, queueFileDelete, clearFileDelete, dueFileDeletes, onAfterSync } from './data.js';
 import { MAX_FILES, prepareFile, putLocal, thumbUrl, openAttachment, openBlob, syncFiles, FileError } from './files.js';
 import { toast, openSheet, closeSheet, confirmBox, setInvalid, showAlert, clearForm, scrollToError, setBusy, bindSwitch, setSwitch, isOn,
@@ -49,7 +50,7 @@ const alertWindow = it => Math.max(7, ...effReminders(it));
 const paidRecently = it => it.kind === 'bill' && !!it.lastPaid && diffDays(T, it.due) > alertWindow(it);
 const paidByOther = it => it.kind === 'bill' && !!it.payer?.name;
 const itemPaid = it => it.kind === 'chit' ? it.paidIn : it.paid;
-const itemRemaining = it => it.status !== 'active' ? 0 : it.kind === 'chit' ? (it.taken ? it.installment * (it.members - it.roundsDone) : 0) : (it.ongoing ? 0 : it.amount * it.tenureLeft);
+const itemRemaining = it => it.status !== 'active' ? 0 : it.kind === 'chit' ? (it.taken ? it.installment * (it.members - it.roundsDone) : 0) : leftAmount(it);
 /** One fixed colour per category, the same in every palette, so a category always looks the same in a chart. */
 const catColor = c => { const cs = CATS[st().settings.theme === 'light' ? 'light' : 'dark']; return cs[((c?.ci ?? 0) % cs.length + cs.length) % cs.length]; };
 const subOf = it => it?.subId ? (cat(it.catId)?.subs || []).find(x => x.id === it.subId) : null;
@@ -85,7 +86,7 @@ function reminderPlan(){
   const lendEntries = activeLends().filter(lendDue).map(it => ({ id:it.id, name:lendWho(it), due:lendDue(it), offsets:it.reminders ?? [1],
     amount: lendState(it, lendDue(it)).outstanding, lend:true }));
   return { enabled: st().settings.alertsOn, entries: activeItems().map(it => ({ id:it.id, name: paidByOther(it) ? `${it.name} (${it.payer.name} pays)` : it.name, due:nextDue(it), offsets:effReminders(it),
-    amount: it.kind === 'chit' ? it.installment : it.amount, chit: it.kind === 'chit', round: it.kind === 'chit' ? it.roundsDone + 1 : null })).concat(lendEntries) };
+    amount: it.kind === 'chit' ? it.installment : nextAmount(it), chit: it.kind === 'chit', round: it.kind === 'chit' ? it.roundsDone + 1 : null })).concat(lendEntries) };
 }
 
 function totals(){
@@ -94,11 +95,11 @@ function totals(){
   const byCat = {};
   for(const it of activeItems()){
     // EMIs on my name that someone else pays are tracked, but not counted as my debt or outflow
-    if(paidByOther(it)){ othersMonthly += it.amount / ev(it); othersCount++; if(!it.ongoing) othersLeft += it.amount * it.tenureLeft; continue; }
-    const m = it.kind === 'chit' ? it.installment / it.interval : it.amount / ev(it);
+    if(paidByOther(it)){ othersMonthly += usualAmount(it) / ev(it); othersCount++; othersLeft += leftAmount(it); continue; }
+    const m = it.kind === 'chit' ? it.installment / it.interval : usualAmount(it) / ev(it);
     monthly += m; byCat[it.catId] = (byCat[it.catId] || 0) + m;
     if(it.kind === 'bill'){
-      if(!it.ongoing){ loanDebt += it.amount * it.tenureLeft; loanPaid += it.paid;
+      if(!it.ongoing){ loanDebt += leftAmount(it); loanPaid += it.paid;
         const end = addMonths(it.due, (it.tenureLeft - 1) * ev(it), it.anchorDay); if(!lastEnd || dayNum(end) > dayNum(lastEnd)) lastEnd = end; }
     } else {
       commission += it.commission;
@@ -179,25 +180,30 @@ function cardHTML(it, { i, key = it.id, cls = '', glyph, name, when, amount, per
     <div class="tray"><div><div class="figs">${figs}</div><div class="tools">${tools}</div></div></div>
   </article>`;
 }
+/* What the button on a card means: white = pay this one now, orange = the next one is still over a week away, so this pays it early.
+   What is already done is never a button: it is the green "Paid" next to the date. */
+const EARLY = 7, isEarly = it => diffDays(T, it.due) > EARLY;
+const payBtn = (d, aria) => `<button class="pay-btn ${d > EARLY ? 'early' : ''}" data-act="pay" aria-label="${aria}">${d > EARLY ? ICON.early : ICON.check}<span>${d > EARLY ? 'Pay early' : 'Mark as paid'}</span></button>`;
+const whenPaid = (what, next) => `<div class="ic-when paid"><b class="paid-tag">${ICON.check}${what}</b><span>next ${fmtShort(next)}</span></div>`;
 function billCard(it, i){
-  const c = cat(it.catId), d = diffDays(T, it.due), recent = paidRecently(it), w = dueWords(d), other = paidByOther(it), done = it.tenureTotal - it.tenureLeft;
-  return cardHTML(it, { i, cls: d < 0 ? 'late' : '', glyph:glyphHTML(c, it), name:it.name, amount:fmtMoney(it.amount), per:perText(ev(it)),
-    when: recent ? `<div class="ic-when paid"><b>Paid ${fmtShort(it.lastPaid)}</b><span>next ${fmtShort(it.due)}</span></div>` : `<div class="ic-when ${w.cls}"><b>${w.text}</b><span>${fmtShort(it.due)}</span></div>`,
-    tags: `${other ? `<span class="badge soft">${esc(it.payer.name)} pays this</span>` : ''}${bankTagHTML(it)}${clipHTML(it)}`,
-    progress: it.ongoing ? `<div class="rf-l">${ev(it) === 1 ? 'Monthly' : `Every ${perLabel(ev(it))}`}, no end date</div>` : `<div class="rf-l"><b>${done} of ${it.tenureTotal}</b> paid</div>${barHTML(it.id, Math.round(done / it.tenureTotal * 100))}`,
-    buttons: `<button class="pay-btn ${recent ? 'paid' : d > 7 ? 'quiet' : ''}" data-act="pay" aria-label="${recent ? 'Paid this cycle' : `Mark ${esc(it.name)} as paid`}">${ICON.check}<span>${recent ? 'Paid' : 'Mark as paid'}</span></button>`,
+  const c = cat(it.catId), d = diffDays(T, it.due), w = dueWords(d), other = paidByOther(it), done = it.tenureTotal - it.tenureLeft, now = nextAmount(it), then = it.tenureLeft > 1 ? usualAmount(it, 1) : now;
+  return cardHTML(it, { i, cls: d < 0 ? 'late' : '', glyph:glyphHTML(c, it), name:it.name, amount:fmtMoney(now), per:perText(ev(it)),
+    when: isEarly(it) && it.lastPaid ? whenPaid(`Paid ${fmtShort(it.lastPaid)}`, it.due) : `<div class="ic-when ${w.cls}"><b>${w.text}</b><span>${fmtShort(it.due)}</span></div>`,
+    tags: `${other ? `<span class="badge soft">${esc(it.payer.name)} pays this</span>` : ''}${feeDue(it) ? `<span class="badge soft">Includes ${fmtMoney(feeDue(it))} fee</span>` : ''}${then !== now ? `<span class="badge soft">Then ${fmtMoney(then)}</span>` : ''}${bankTagHTML(it)}${clipHTML(it)}`,
+    progress: it.ongoing ? `<div class="rf-l">No end date</div>` : `<div class="rf-l"><b>${done} of ${it.tenureTotal}</b> paid</div>${barHTML(it.id, Math.round(done / it.tenureTotal * 100))}`,
+    buttons: payBtn(d, isEarly(it) ? `Pay ${esc(it.name)} early` : `Mark ${esc(it.name)} as paid`),
     figs: fig('Paid so far', fmtMoney(it.paid)) + (it.ongoing ? fig('Last paid', it.lastPaid ? fmtShort(it.lastPaid) : 'Not yet')
-      : fig('Still to pay', fmtMoney(it.amount * it.tenureLeft)) + fig('Ends', fmtMonth(addMonths(it.due, (it.tenureLeft - 1) * ev(it), it.anchorDay)))),
+      : fig('Still to pay', fmtMoney(leftAmount(it))) + fig('Ends', fmtMonth(addMonths(it.due, (it.tenureLeft - 1) * ev(it), it.anchorDay)))),
     tools: tool('edit', ICON.edit, 'Edit', `Edit ${it.name}`) + (it.ongoing ? '' : tool('fclose', ICON.lock, 'Foreclose', `Foreclose ${it.name}`))
       + (other && it.payer.phone ? tool('pcall', ICON.call, 'Call', `Call ${it.payer.name}`, 'call') : '') + (other ? tool('premind', ICON.bell, 'Remind', `Send ${it.payer.name} a reminder`) : '') });
 }
 function chitCompact(it, i){
   const r = it.roundsDone + 1, due = nextDue(it), d = diffDays(T, due), w = dueWords(d), taken = !!it.taken;
   return cardHTML(it, { i, cls: d < 0 ? 'late' : '', glyph:glyphHTML(cat('chit')), name:it.name, amount:fmtMoney(it.installment), per:'a round',
-    when:`<div class="ic-when ${w.cls}"><b>${w.text}</b><span>${fmtShort(due)}</span></div>`,
+    when: d > EARLY && it.history.length && it.history.at(-1).type !== 'opening' ? whenPaid(`Round ${it.roundsDone} paid`, due) : `<div class="ic-when ${w.cls}"><b>${w.text}</b><span>${fmtShort(due)}</span></div>`,
     tags: clipHTML(it),
     progress: `<div class="rf-l"><b>${it.roundsDone} of ${it.members}</b> rounds</div>${barHTML(it.id, Math.round(it.roundsDone / it.members * 100))}`,
-    buttons: `<button class="pay-btn ${d > 7 ? 'quiet' : ''}" data-act="pay" aria-label="Mark round ${r} of ${esc(it.name)} as paid">${ICON.check}<span>Mark as paid</span></button>`,
+    buttons: payBtn(d, `${d > EARLY ? 'Pay' : 'Mark'} round ${r} of ${esc(it.name)} ${d > EARLY ? 'early' : 'as paid'}`),
     figs: fig('Paid in', fmtMoney(it.paidIn)) + (taken ? fig('Still owe', fmtMoney(it.installment * (it.members - it.roundsDone)), 'neg') : fig('Commission', '+' + fmtMoney(it.commission), 'pos')) + fig('Status', taken ? 'Pot taken' : 'Saving'),
     tools: tool('hist', ICON.history, 'Rounds', `View all rounds of ${it.name}`) + tool('date', ICON.cal, 'Reschedule', `Reschedule round ${r}`) + tool('edit', ICON.edit, 'Edit', `Edit ${it.name}`) });
 }
@@ -287,7 +293,7 @@ function typeExtra(){
 }
 /** The next two weeks: days with money due stand out; tap one to jump to it. */
 function renderUpNext(){
-  const mine = activeItems(), list = mine.map(it => ({ id:it.id, date:nextDue(it), amount: it.kind === 'chit' ? it.installment : it.amount }))
+  const mine = activeItems(), list = mine.map(it => ({ id:it.id, date:nextDue(it), amount: it.kind === 'chit' ? it.installment : nextAmount(it) }))
     .concat(activeLends().filter(lendDue).map(it => ({ id:it.id, date:lendDue(it), amount:lendState(it, lendDue(it)).outstanding })));
   $('#upNext').classList.toggle('hidden', !list.length);
   if(!list.length) return;
@@ -327,7 +333,7 @@ function renderHome(){
   setHTML($('#chips'), act.length ? `<button class="chip ${filter === 'all' ? 'active' : ''}" data-f="all">All <span class="n">${act.length}</span></button>` +
     st().cats.filter(c => counts[c.id]).map(c => `<button class="chip ${filter === c.id ? 'active' : ''}" data-f="${c.id}">${c.emoji ? e3d(c.emoji, 'chip-3d') : ''}${esc(c.name)} <span class="n">${counts[c.id]}</span></button>`).join('')
     + (t.othersCount ? `<button class="chip ${filter === 'others' ? 'active' : ''}" data-f="others">${e3d('👥', 'chip-3d')}Paid by others <span class="n">${t.othersCount}</span></button>` : '') : '');
-  const list = act.filter(i => filter === 'all' || (filter === 'others' ? paidByOther(i) : i.catId === filter)), amt = it => it.kind === 'chit' ? it.installment : it.amount, away = it => diffDays(T, nextDue(it));
+  const list = act.filter(i => filter === 'all' || (filter === 'others' ? paidByOther(i) : i.catId === filter)), amt = it => it.kind === 'chit' ? it.installment : nextAmount(it), away = it => diffDays(T, nextDue(it));
   list.sort(sortMode === 'due' ? (a, b) => dayNum(nextDue(a)) - dayNum(nextDue(b)) : (a, b) => amt(b) - amt(a));
   $('#activeCount').textContent = list.length || '';
   $('#sortBtn').classList.toggle('hidden', list.length < 2);
@@ -435,7 +441,7 @@ function chitDetail(it, i){
       <span class="status-pill ${taken ? 'debt' : 'save'}">${taken ? 'Debt' : 'Savings'}</span></div>
     ${pegsHTML(it, d < 0)}
     <div class="chit-next"><div><div class="cn-l">Round ${r} of ${it.members}${announced(it) ? ', date announced' : ''}</div><div class="cn-d">${fmtDate(due)}</div><div class="cn-w ${w.cls}">${w.text}</div></div><div class="cn-a"><b>${fmtMoney(it.installment)}</b><small>${taken ? 'full amount' : 'less commission'}</small></div></div>
-    <div class="chit-actions"><button class="btn ${d > 7 ? 'btn-secondary' : 'btn-primary'} btn-grow nowrap" data-act="pay" aria-label="Mark round ${r} as paid">${ICON.check}Mark as paid</button>
+    <div class="chit-actions"><button class="btn ${d > EARLY ? 'btn-early' : 'btn-primary'} btn-grow nowrap" data-act="pay" aria-label="${d > EARLY ? `Pay round ${r} early` : `Mark round ${r} as paid`}">${d > EARLY ? `${ICON.early}Pay early` : `${ICON.check}Mark as paid`}</button>
       <button type="button" class="round-btn more-btn" data-act="ctoggle" aria-expanded="${open}" aria-label="Details of ${esc(it.name)}">${ICON.chevron}</button></div>
     <div class="tray chit-more"><div><div class="metric-grid" style="padding-top:14px;margin:0">${metrics}</div></div></div>
     <div class="tools">${tool('edit', ICON.edit, 'Edit', `Edit ${it.name}`)}${tool('hist', ICON.history, 'Rounds', 'View all rounds')}${tool('date', ICON.cal, 'Reschedule', `Reschedule round ${r}`)}<button type="button" class="tool" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}<span>Export</span></button></div>
@@ -450,7 +456,7 @@ function renderWallet(){
   const all = activeItems().filter(i => i.kind === 'chit'), saving = all.filter(i => !i.taken), debt = all.filter(i => i.taken);
   $('#cfAll').textContent = all.length || ''; $('#cfSave').textContent = saving.length || ''; $('#cfDebt').textContent = debt.length || '';
   const chits = chitFilter === 'save' ? saving : chitFilter === 'debt' ? debt : all;
-  setHTML($('#chitList'), chits.length ? `<div class="fill two">${chits.map(chitDetail).join('')}</div>` : firstLoad() ? skel.cards(1)
+  setHTML($('#chitList'), chits.length ? `<div class="fill">${chits.map(chitDetail).join('')}</div>` : firstLoad() ? skel.cards(1)
     : all.length ? `<div class="empty"><div class="em">${e3d(chitFilter === 'debt' ? '🎉' : '🤝')}</div><b>${chitFilter === 'debt' ? 'No chits taken yet' : 'No chits in savings'}</b>${chitFilter === 'debt' ? 'Chits move here once you take the pot.' : 'Every active chit has been taken.'}</div>`
     : `<div class="empty"><div class="em">${e3d('🤝')}</div><b>No active chit funds</b>Tap + to add one.</div>`);
   const cl = closedItems();
@@ -532,12 +538,13 @@ export function applySettings(){
 ================================================================ */
 const ORDER = ['home', 'ledger', 'wallet', 'profile', 'stats'];
 const navPage = () => page === 'stats' ? 'profile' : page;   // Stats lives under Profile
-function moveNavInd(){ const b = $(`.nav-item[data-page="${navPage()}"]`), ind = $('#navInd'); if(!b || !b.offsetWidth) return; ind.style.left = b.offsetLeft + 'px'; ind.style.width = b.offsetWidth + 'px'; }
+function moveNavInd(){ const b = $(`.nav-item[data-page="${navPage()}"]`), ind = $('#navInd'); ind.classList.toggle('off', !b); if(!b || !b.offsetWidth) return; ind.style.left = b.offsetLeft + 'px'; ind.style.width = b.offsetWidth + 'px'; }
 function go(p){
   const dir = Math.sign(ORDER.indexOf(p) - ORDER.indexOf(page));
   page = p;
   $$('.screen').forEach(s => { s.style.setProperty('--dir', dir); s.classList.toggle('active', s.id === 'screen-' + p); });
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === navPage()));
+  $('#hdrAvatar').classList.toggle('on', navPage() === 'profile');
   moveNavInd();
   const hasFab = p === 'home' || p === 'wallet' || p === 'ledger';
   $('#fab').classList.toggle('fab-hidden', !hasFab);
@@ -593,25 +600,26 @@ function onCardAction(e){
 ================================================================ */
 function payBill(it){
   if(diffDays(T, it.due) < 0) return openLateSheet(it);
-  if(paidRecently(it)) return confirmBox({ title:'Already paid this cycle', body:`You paid ${it.name} on ${fmtDate(it.lastPaid)}. Pay the ${fmtDate(it.due)} installment early?`, yes:'Yes, pay early', danger:false, onYes:() => doPay(it.id) });
-  const last = !it.ongoing && it.tenureLeft === 1;
-  confirmBox({ title:`Has ${it.name} been paid?`, body:`${fmtMoney(it.amount)} due ${fmtDate(it.due)}${it.bankId && bankById(it.bankId) ? ' · from ' + bankLabel(bankById(it.bankId)) : ''}.${last ? ' This is the last payment — it will move to Closed.' : ''}`,
+  const last = !it.ongoing && it.tenureLeft === 1, what = `${fmtMoney(nextAmount(it))}${feeDue(it) ? `, with the ${fmtMoney(feeDue(it))} processing fee,` : ''}`;
+  if(isEarly(it)) return confirmBox({ title:`Pay ${it.name} early?`, body:`${it.lastPaid ? `You already paid on ${fmtDate(it.lastPaid)}. ` : ''}The next one is ${what} due ${fmtDate(it.due)}.${last ? ' It is the last payment, so this will move to Closed.' : ''}`,
+    yes:'Yes, it\'s paid', danger:false, onYes:() => doPay(it.id) });
+  confirmBox({ title:`Has ${it.name} been paid?`, body:`${what} due ${fmtDate(it.due)}${it.bankId && bankById(it.bankId) ? ' · from ' + bankLabel(bankById(it.bankId)) : ''}.${last ? ' This is the last payment — it will move to Closed.' : ''}`,
     yes:'Yes, it\'s paid', danger:false, onYes:() => doPay(it.id) });
 }
 async function doPay(id, { date = T, fee = 0 } = {}){
-  const it = findItem(id), closing = !it.ongoing && it.tenureLeft === 1, name = it.name, amt = it.amount;
+  const it = findItem(id), closing = !it.ongoing && it.tenureLeft === 1, name = it.name, amt = nextAmount(it), pf = feeDue(it);
   if(closing) await animateOut(id);
   const newDue = addMonths(it.due, ev(it), it.anchorDay);
   commit(() => {
     const x = findItem(id);
-    x.paid += x.amount; x.lastPaid = date;
-    x.history.push({ date, amount:x.amount, n: x.ongoing ? null : x.tenureTotal - x.tenureLeft + 1, ...(fee ? { lateFee:fee } : {}) });
+    x.paid = round2(x.paid + amt); x.lastPaid = date;
+    x.history.push({ date, amount:amt, n: x.ongoing ? null : x.tenureTotal - x.tenureLeft + 1, ...(fee ? { lateFee:fee } : {}), ...(pf ? { procFee:pf } : {}) });
     if(fee) x.lateFees = round2((x.lateFees || 0) + fee);
     if(!x.ongoing) x.tenureLeft -= 1;
     if(!x.ongoing && x.tenureLeft === 0){ x.status = 'closed'; x.closedOn = T; }
-    else x.due = newDue;
+    else { x.due = newDue; if(x.amounts) x.amount = usualAmount(x); }
   }, closing ? { type:'success', title:`${name} fully paid 🎉`, body:'Moved to Closed in Chits.' }
-             : { type:'success', title: date !== T && !fee ? 'Marked as paid on time' : 'Marked as paid', body:`${name} · ${fmtMoney(amt)}${fee ? ` + ${fmtMoney(fee)} late charges` : ''} · next due ${fmtDate(newDue)}` });
+             : { type:'success', title: date !== T && !fee ? 'Marked as paid on time' : 'Marked as paid', body:`${name} · ${fmtMoney(amt)}${fee ? ` + ${fmtMoney(fee)} late charges` : ''} · next${findItem(id).amounts || pf ? ` ${fmtMoney(usualAmount(it, 1))}` : ''} due ${fmtDate(newDue)}` });
   if(!closing) flashCard(id);
 }
 
@@ -621,7 +629,7 @@ function openLateSheet(it){
   lateItem = it; lateMode = null; clearForm('lateSheet');
   const days = -diffDays(T, it.due);
   $('#ltTitle').textContent = `${it.name} was due ${fmtDate(it.due)}`;
-  $('#ltSub').textContent = `That's ${days} day${days === 1 ? '' : 's'} ago · ${fmtMoney(it.amount)}${it.bankId && bankById(it.bankId) ? ' from ' + bankLabel(bankById(it.bankId)) : ''}`;
+  $('#ltSub').textContent = `That's ${days} day${days === 1 ? '' : 's'} ago · ${fmtMoney(nextAmount(it))}${it.bankId && bankById(it.bankId) ? ' from ' + bankLabel(bankById(it.bankId)) : ''}`;
   $('#ltDate').min = addDays(it.due, 1); $('#ltDate').max = T; $('#ltDate').value = T;
   setNum('ltFee', '');
   drawLate();
@@ -633,9 +641,9 @@ function drawLate(){
   $('#ltLateFields').classList.toggle('hidden', !late);
   $('#ltCalc').classList.toggle('hidden', !lateMode);
   $('#ltCalc').innerHTML = !lateMode ? '' : late
-    ? `<div class="calc-line"><span>Installment</span><b>${fmtMoney(it.amount)}</b></div><div class="calc-line"><span>Late charges</span><b class="neg">${fee ? '+ ' + fmtMoney(fee) : '—'}</b></div>
-       <div class="calc-line total"><span>Total paid</span><b>${fmtMoney(it.amount + fee)}</b></div>`
-    : `<div class="calc-line"><span>Recorded as paid on</span><b>${fmtDate(it.due)}</b></div><div class="calc-line total"><span>Amount</span><b>${fmtMoney(it.amount)}</b></div>`;
+    ? `<div class="calc-line"><span>Installment${feeDue(it) ? ' with processing fee' : ''}</span><b>${fmtMoney(nextAmount(it))}</b></div><div class="calc-line"><span>Late charges</span><b class="neg">${fee ? '+ ' + fmtMoney(fee) : '—'}</b></div>
+       <div class="calc-line total"><span>Total paid</span><b>${fmtMoney(nextAmount(it) + fee)}</b></div>`
+    : `<div class="calc-line"><span>Recorded as paid on</span><b>${fmtDate(it.due)}</b></div><div class="calc-line total"><span>Amount</span><b>${fmtMoney(nextAmount(it))}</b></div>`;
   const btn = $('#ltSave'); btn.disabled = !lateMode;
   btn.textContent = !lateMode ? 'Choose an option' : late ? 'Mark as paid late' : 'Mark as paid on time';
   footShadow($('#lateSheet'));
@@ -745,7 +753,35 @@ function syncBillForm(){
     hint.textContent = `${ten - done} payment${ten - done === 1 ? '' : 's'} left · last one around ${fmtMonth(end)}`;
   } else hint.textContent = '';
   hint.classList.toggle('hidden', ongoing || !hint.textContent);
+  // optional extras, only for EMIs with an end
+  const vary = !ongoing && isOn('bVary'), first = num($('#bAmt').value), feeOn = !ongoing && done === 0 && isOn('bFee'), fee = num($('#bFeeAmt').value);
+  $('#bEmiExtras').classList.toggle('hidden', ongoing);
+  $('#bVaryLabel').textContent = every === 1 ? 'Amount changes each month' : 'Amount changes each time';
+  $('#bAmtLabel').innerHTML = (vary ? (done ? 'Next EMI amount' : 'First EMI amount') : 'Amount per payment') + ' <span class="req">*</span>';
+  $('#bVaryFields').classList.toggle('hidden', !vary); $('#bPaidTotG').classList.toggle('hidden', !!editingBill || !done);
+  $('#bFeeRow').classList.toggle('hidden', done > 0); $('#bFeeG').classList.toggle('hidden', !feeOn);
+  $('#bFeeHint').textContent = feeOn && fee > 0 && first > 0 ? `First EMI ${fmtMoney(round2(first + fee))}, the rest without the fee.` : 'Include GST if your bank adds it.';
+  if(vary) drawVary({ first, done, every, due, count: isInt(ten) && ten > done && ten <= 600 ? ten - done - 1 : 0 });
   footShadow($('#billSheet'));
+}
+/* ---------- EMIs whose amount changes: one figure for every EMI after the next one ---------- */
+let varyRows = [], varySig = '';   // [{ v, own }]: a figure you typed is your own; the others follow the one before, less the step
+function drawVary({ first, done, every, due, count }){
+  const box = $('#bAmts'), step = num($('#bStep').value || 0) || 0, show = v => v >= 0 ? fmtNumInput(String(v), true) : '';
+  let prev = first, sum = first > 0 ? first : 0;
+  for(let k = 0; k < count; k++){ const r = varyRows[k] ||= {}; if(!r.own) r.v = prev >= 0 ? round2(Math.max(0, prev - step)) : NaN; prev = r.v; sum += r.v || 0; }
+  const sig = [count, done, every, due].join();
+  if(sig !== varySig){ varySig = sig;
+    box.innerHTML = Array.from({ length:count }, (_, k) => `<div class="fgroup vary-row" data-k="${k}"><label for="bv${k}"><b>EMI ${done + 2 + k}</b>${due ? fmtDate(addMonths(due, (k + 1) * every)) : ''}</label><div class="money-wrap"><input id="bv${k}" type="text" inputmode="decimal" data-money autocomplete="off"></div></div>`).join('');
+    $$('input', box).forEach(bindNumeric);
+  }
+  $$('input', box).forEach((el, k) => { if(el !== document.activeElement) el.value = show(varyRows[k].v); });
+  $('#bAmtsTotal').innerHTML = !count ? `<span>${num($('#bTen').value) > done ? 'Only one payment left.' : 'Enter the total number of EMIs above to list each one.'}</span>` : `${count + 1} EMIs to come, <b>${fmtMoney(round2(sum))}</b> in total`;
+}
+function onVaryInput(e){
+  const row = e.target.closest('.vary-row'); if(!row) return;
+  const r = varyRows[+row.dataset.k]; r.own = e.target.value.trim() !== ''; r.v = num(e.target.value); row.classList.remove('invalid');
+  syncBillForm();
 }
 function openBillSheet(it){
   editingBill = it; clearForm('billSheet');
@@ -756,7 +792,9 @@ function openBillSheet(it){
   setSelect('bEvery', String(it ? ev(it) : 1));
   fillBankSelect(it?.bankId);
   subTouched = !!it?.subId; fillSubSelect(it?.subId);
-  setNum('bAmt', it ? it.amount : '');
+  setNum('bAmt', it ? usualAmount(it) : '');
+  setSwitch('bVary', !!it?.amounts); varySig = ''; varyRows = it?.amounts ? it.amounts.slice(paidCount(it) + 1).map(v => ({ v, own:true })) : [];
+  setNum('bStep', ''); setNum('bPaidTot', ''); setSwitch('bFee', !!it?.procFee); setNum('bFeeAmt', it?.procFee || '');
   setSwitch('bOngoing', it ? it.ongoing : false);
   setSwitch('bOthers', !!it?.payer); $('#bOthersFields').classList.toggle('hidden', !it?.payer);
   $('#bPayer').value = it?.payer?.name || ''; $('#bPayerPhone').value = fmtPhone(it?.payer?.phone || ''); payerAutoName = '';
@@ -787,6 +825,16 @@ async function saveBill(){
     else bad += setInvalid('bTenG', !(isInt(ten) && ten >= 1 && ten <= 600), 'bTenErr', 'Enter 1 – 600.');
     if(!editingBill) bad += setInvalid('bPaidG', !(isInt(paidM) && paidM >= 0 && (!isInt(ten) || paidM < ten)), 'bPaidErr', 'Must be less than the total.');
   }
+  // an EMI only gets these if they were switched on for it
+  const done = editingBill ? paidCount(editingBill) : (ongoing ? 0 : paidM), vary = !ongoing && isOn('bVary'), rest = vary && isInt(ten) && ten > done ? varyRows.slice(0, ten - done - 1).map(r => r.v) : [];
+  const feeOn = !ongoing && done === 0 && isOn('bFee'), procFee = feeOn ? round2(num($('#bFeeAmt').value)) : !ongoing && done > 0 ? editingBill?.procFee : null, paidTot = num($('#bPaidTot').value || 0) || 0;
+  if(feeOn) bad += setInvalid('bFeeG', !(procFee >= 1 && procFee <= 1e8));
+  if(vary && !editingBill && done) bad += setInvalid('bPaidTotG', !(paidTot >= 0 && paidTot <= 1e9));
+  rest.forEach((v, k) => { const no = !(v >= 1 && v <= 1e8); $(`#bAmts [data-k="${k}"]`)?.classList.toggle('invalid', no); bad += no ? 1 : 0; });
+  const extras = x => {
+    if(vary) x.amounts = [...(x.amounts?.slice(0, done) ?? Array(done).fill(null)), amt, ...rest]; else delete x.amounts;
+    if(procFee) x.procFee = procFee; else delete x.procFee;
+  };
   bad += setInvalid('bDueG', !due);
   const others = isOn('bOthers'), payerName = $('#bPayer').value.trim(), payerRaw = $('#bPayerPhone').value.trim(), payerPhone = payerRaw ? normPhone(payerRaw) : '';
   if(others){ bad += setInvalid('bPayerG', !payerName); if(payerPhone) bad += setInvalid('bPayerPhoneG', !PHONE_RE.test(payerPhone)); }
@@ -801,6 +849,7 @@ async function saveBill(){
       const x = findItem(id), paidMonths = x.ongoing ? 0 : x.tenureTotal - x.tenureLeft;
       Object.assign(x, { name, catId, subId, amount:amt, every, ongoing, due, anchorDay:parseISO(due).getDate(), reminders:rem, files, bankId, payer });
       if(ongoing){ x.tenureTotal = null; x.tenureLeft = null; } else { x.tenureTotal = ten; x.tenureLeft = ten - paidMonths; }
+      extras(x);
     }, { type:'success', title:'Changes saved', body:name });
     afterSave();
     flashCard(id);
@@ -808,8 +857,9 @@ async function saveBill(){
     const id = uid();
     commit(() => {
       const b = { id, kind:'bill', catId, subId, name, amount:amt, every, ongoing, bankId, payer, tenureTotal: ongoing ? null : ten, tenureLeft: ongoing ? null : ten - paidM,
-        paid: ongoing ? 0 : amt * paidM, due, anchorDay: parseISO(due).getDate(), reminders:rem, lastPaid:null, history:[], status:'active', files };
-      if(!ongoing && paidM > 0) b.history.push({ date:T, amount: amt * paidM, n: paidM, opening:true });
+        paid: ongoing ? 0 : vary ? paidTot : amt * paidM, due, anchorDay: parseISO(due).getDate(), reminders:rem, lastPaid:null, history:[], status:'active', files };
+      if(!ongoing && paidM > 0) b.history.push({ date:T, amount: vary ? paidTot : amt * paidM, n: paidM, opening:true });
+      extras(b);
       st().items.push(b);
       filter = 'all';
     }, { type: diffDays(T, due) < 0 ? 'warning' : 'success', title: name + ' added', body: diffDays(T, due) < 0 ? 'Its due date has passed, so it shows as Overdue.' : `Reminders: ${remSummary(rem ?? cat(catId).reminders)}` });
@@ -1180,7 +1230,7 @@ function resetAuctionDate(){
 let foreItem = null;
 function openForeclose(it){
   foreItem = it; clearForm('foreSheet');
-  const left = round2(it.amount * it.tenureLeft);
+  const left = leftAmount(it);
   $('#fcTitle').textContent = `Foreclose ${it.name}`;
   $('#fcSub').textContent = `${it.tenureLeft} ${ev(it) === 1 ? 'EMI' : 'payment'}${it.tenureLeft === 1 ? '' : 's'} left · ${fmtMoney(left)}`;
   const lastPaid = it.history.length ? it.history[it.history.length - 1].date : null;
@@ -1190,7 +1240,7 @@ function openForeclose(it){
   openSheet('foreSheet');
 }
 function foreCheck(){
-  const it = foreItem, amt = num($('#fcAmt').value), fee = num($('#fcFee').value || 0), left = round2(it.amount * it.tenureLeft);
+  const it = foreItem, amt = num($('#fcAmt').value), fee = num($('#fcFee').value || 0), left = leftAmount(it);
   return { it, amt, fee, left, date: $('#fcDate').value, ok: amt > 0 && amt <= 1e9 && fee >= 0 && fee <= 1e8 };
 }
 function drawForeclose(){
@@ -1424,11 +1474,12 @@ function drawCoach(){
   if(tour) return drawTour();
   $('#coachFoot').classList.add('hidden'); c.classList.remove('tour');
   if(!coachStep || openStack.length){ c.classList.add('hidden'); return; }
-  const target = coachStep === 1 ? $('.nav-item[data-page="profile"]') : $('#profileCard');
+  const target = coachStep === 1 ? $('#hdrAvatar') : $('#profileCard');
   if(!target) return;
+  scrollTo(0, 0);
   c.classList.remove('hidden');
   $('#coachTitle').textContent = coachStep === 1 ? 'Add your WhatsApp number' : 'Edit your profile';
-  $('#coachText').textContent = coachStep === 1 ? 'Finly 2.0 needs your WhatsApp number. Tap Profile to continue.' : 'Tap your profile, then enter your WhatsApp number and tap Update profile.';
+  $('#coachText').textContent = coachStep === 1 ? 'Finly needs your WhatsApp number. Tap your profile icon to continue.' : 'Tap your profile, then enter your WhatsApp number and tap Update profile.';
   requestAnimationFrame(() => {
     const r = target.getBoundingClientRect(), pad = 6, hole = $('#coachHole'), tip = $('#coachTip');
     Object.assign(hole.style, { left:(r.left - pad) + 'px', top:(r.top - pad) + 'px', width:(r.width + pad * 2) + 'px', height:(r.height + pad * 2) + 'px' });
@@ -1439,24 +1490,23 @@ function drawCoach(){
   });
 }
 /* ---------- what's new tour: after an update, point at each new feature once ---------- */
-const TOUR_VERSION = '3.2';
+const TOUR_VERSION = '3.2.1';
 const TOUR_30 = [
   { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish. Earn more and it moves closer.' },
   { page:'home', sel:'#upNext', title:'New: the next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
   { page:'home', sel:'#cardList .more-btn', title:'More under the arrow', text:'Tap it for Edit, Foreclose, Call, and how much is paid and left.' }
-], CALC_STEP = { page:'home', sel:'.hero:not(.clear) #calcBtn', title:'New: debt-free calculator', text:'Choose or type what you could pay extra each month and see how soon it ends. The date follows your income too.' },
-  LOCK_STEP = { page:'profile', sel:'#lockRow', title:'New: app lock', text:'Turn it on to open Finly with your fingerprint or face.' }, TOUR_31 = [ CALC_STEP,
-  { page:'home', sel:'#syncPill', title:'Pull down to refresh', text:'On any page, pull down from the top to get the latest. This button does the same.' },
-  LOCK_STEP
-];
-let tour = null, TOUR_STEPS = TOUR_31;
+], PROFILE_STEP = { page:'home', sel:'#hdrAvatar', title:'Profile is up here now', text:'Tap your icon for your profile, app lock and settings.' },
+  EMI_STEP = { page:'home', sel:'#fab', title:'New when you add an EMI', text:'Set an amount that changes each month, or a one-time processing fee on the first EMI.' },
+  PAY_STEP = { page:'home', sel:'#cardList .pay-btn.early', title:'Orange means pay early', text:'Green shows what is paid. White is due now. Orange pays the next one before its date.' }, CALC_STEP = { page:'home', sel:'.hero:not(.clear) #calcBtn', title:'New: debt-free calculator', text:'Choose or type what you could pay extra each month and see how soon it ends. The date follows your income too.' },
+  LOCK_STEP = { page:'profile', sel:'#lockRow', title:'New: app lock', text:'Turn it on to open Finly with your fingerprint or face.' }, TOUR_31 = [PROFILE_STEP, CALC_STEP, LOCK_STEP], TOUR_32 = [PROFILE_STEP, EMI_STEP, PAY_STEP];
+let tour = null, TOUR_STEPS = TOUR_32;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');
 function maybeStartTour(tries = 0){
   if(localStorage.getItem('finly-tour') === TOUR_VERSION) return;
   if(!st().items.length){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
   if(needsWhatsapp() || coachStep) return;
   if(openStack.length){ if(tries < 40) setTimeout(() => maybeStartTour(tries + 1), 1000); return; }
-  TOUR_STEPS = { '3.1':[CALC_STEP, LOCK_STEP], '3.0':TOUR_31 }[localStorage.getItem('finly-tour')] || TOUR_30;   // two or three steps, only what is new to them
+  TOUR_STEPS = { '3.2':TOUR_32, '3.1':TOUR_31, '3.0':TOUR_31 }[localStorage.getItem('finly-tour')] || TOUR_30;   // two or three steps, only what is new to them
   localStorage.setItem('finly-tour', TOUR_VERSION);
   tour = { i:0 }; drawTour();
 }
@@ -1519,8 +1569,7 @@ function planRows(key){
   const rows = [], bank = it => { const b = it.bankId && bankById(it.bankId); return b ? bankLabel(b) : ''; };
   for(const it of activeItems()){
     if(it.kind === 'bill'){
-      let d = it.due, left = it.ongoing ? 1e4 : it.tenureLeft;
-      while(left > 0 && dayNum(d) <= dayNum(to)){ if(inMonth(d)) rows.push({ date:d, name:it.name, sub: paidByOther(it) ? `${catLabel(it)} · ${it.payer.name} pays` : catLabel(it), amount:it.amount, bank:bank(it), other: paidByOther(it) }); d = addMonths(d, ev(it), it.anchorDay); left--; }
+      for(const x of dues(it, to, H)) if(inMonth(x.date)) rows.push({ date:x.date, name:it.name, sub: paidByOther(it) ? `${catLabel(it)} · ${it.payer.name} pays` : catLabel(it), amount:x.amount, bank:bank(it), other: paidByOther(it) });
     } else {
       for(let r = it.roundsDone + 1; r <= it.members; r++){
         const d = r === it.roundsDone + 1 ? nextDue(it) : roundDate(it, r);
@@ -1614,7 +1663,7 @@ function drawEmiReminder(it){
   g.fillStyle = pal.primary2; g.font = `700 32px ${F}`; g.fillText('EMI REMINDER', 80, 120);
   g.fillStyle = 'rgba(255,255,255,.8)'; g.font = `500 40px ${F}`; g.fillText(`Hi ${it.payer.name},`, 80, 200);
   g.fillStyle = '#FFFFFF'; g.font = `800 64px ${F}`; let nm = it.name; while(g.measureText(nm).width > W - 160 && nm.length > 3) nm = nm.slice(0, -2); g.fillText(nm === it.name ? nm : nm + '…', 80, 290);
-  g.fillStyle = pal.good; g.font = `800 120px ${F}`; g.fillText(fmtMoney(it.amount), 80, 450);
+  g.fillStyle = pal.good; g.font = `800 120px ${F}`; g.fillText(fmtMoney(nextAmount(it)), 80, 450);
   const status = d < 0 ? `Overdue by ${-d} day${d === -1 ? '' : 's'}` : d === 0 ? 'Due today' : d === 1 ? 'Due tomorrow' : `Due in ${d} days`;
   g.fillStyle = d <= 1 ? pal.rose + '33' : pal.primary + '33'; g.beginPath(); g.roundRect(80, 500, 920, 120, 30); g.fill();
   g.fillStyle = d <= 1 ? pal.rose : pal.primary2; g.font = `800 46px ${F}`; g.fillText(status, 120, 575);
@@ -1623,7 +1672,7 @@ function drawEmiReminder(it){
   const b = it.bankId && bankById(it.bankId), facts = [
     ['Paid from', b ? bankLabel(b) : 'Not set'],
     ['Repeats', `Every ${perLabel(ev(it))}`],
-    ...(it.ongoing ? [['Tenure', 'Ongoing']] : [['Payments left', `${it.tenureLeft} of ${it.tenureTotal}`], ['Still to pay', fmtMoney(it.amount * it.tenureLeft)]])];
+    ...(it.ongoing ? [['Tenure', 'Ongoing']] : [['Payments left', `${it.tenureLeft} of ${it.tenureTotal}`], ['Still to pay', fmtMoney(leftAmount(it))]])];
   let y = 690;
   for(const [k, v] of facts){
     g.fillStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.roundRect(80, y, 920, 96, 24); g.fill();
@@ -1639,7 +1688,7 @@ async function openEmiReminder(it){
   const seq = ++erSeq, img = $('#erImg');
   erBlob = null; img.classList.add('hidden'); $('#erSkel').classList.remove('hidden');
   $('#erSkel').innerHTML = `<div class="skel-wrap" style="padding:24px">${skel.line('35%', 12)}${skel.line('50%', 18)}${skel.line('70%', 28)}${skel.line('45%', 40)}${skel.block(60, 18)}</div><div class="skel-wrap" style="padding:0 18px 22px">${skel.rows(3)}</div>`;
-  $('#erTitle').textContent = `Remind ${it.payer.name}`; $('#erSub').textContent = `${it.name} · ${fmtMoney(it.amount)}`;
+  $('#erTitle').textContent = `Remind ${it.payer.name}`; $('#erSub').textContent = `${it.name} · ${fmtMoney(nextAmount(it))}`;
   ['#erShare', '#erSave'].forEach(x => { $(x).disabled = true; });
   openSheet('emiRemSheet');
   await new Promise(r => setTimeout(r, 360));
@@ -1677,13 +1726,13 @@ function openOutflow(){
   const cats = st().cats.filter(c => act.some(i => i.catId === c.id)).concat(others.length ? [{ id:'others', name:'Paid by others', emoji:'👥' }] : []);
   if(!cats.length) return toast({ type:'warning', title:'Nothing to show yet', body:'Add an EMI, bill or chit to see your monthly outflow.' });
   if(!ofTab || !cats.some(c => c.id === ofTab)) ofTab = cats.some(c => c.id === 'emi') ? 'emi' : cats[0].id;
-  const perMonth = it => it.kind === 'chit' ? it.installment / it.interval : it.amount / ev(it);
+  const perMonth = it => it.kind === 'chit' ? it.installment / it.interval : usualAmount(it) / ev(it);
   const total = act.reduce((t, it) => t + perMonth(it), 0);
   $('#ofSub').textContent = `${fmtMoney(Math.round(total))} on average each month${others.length ? ' · others pay their own EMIs' : ''}`;
   $('#ofTabs').innerHTML = cats.map(c => `<button class="of-tab ${c.id === ofTab ? 'sel' : ''}" data-tab="${c.id}" role="tab" aria-selected="${c.id === ofTab}">${c.emoji ? e3d(c.emoji, 'chip-3d') : ''}${esc(c.name)}</button>`).join('');
   const list = (ofTab === 'others' ? others : act.filter(i => i.catId === ofTab)).sort((a, b) => perMonth(b) - perMonth(a)), sum = list.reduce((t, it) => t + perMonth(it), 0);
   $('#ofList').innerHTML = `<div class="of-head"><span>Title</span><span>Amount</span><span>Avg / month</span></div>`
-    + list.map(it => `<div class="of-row"><span class="of-name">${esc(it.name)}</span><span>${fmtMoney(it.kind === 'chit' ? it.installment : it.amount)}</span><b>${fmtMoney(Math.round(perMonth(it)))}</b></div>`).join('')
+    + list.map(it => `<div class="of-row"><span class="of-name">${esc(it.name)}</span><span>${fmtMoney(it.kind === 'chit' ? it.installment : usualAmount(it))}</span><b>${fmtMoney(Math.round(perMonth(it)))}</b></div>`).join('')
     + `<div class="of-row total"><span class="of-name">Total</span><span></span><b>${fmtMoney(Math.round(sum))}</b></div>`;
   if(!$('#outflowSheet').classList.contains('show')) openSheet('outflowSheet');
   $(`#ofTabs [data-tab="${ofTab}"]`)?.scrollIntoView({ block:'nearest', inline:'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
@@ -2370,7 +2419,7 @@ function openAlerts(){
     ? `<div class="empty"><div class="em">${e3d('🔕')}</div><b>Reminders are off</b>Turn them on to get notified before due dates.<div class="empty-actions"><button class="btn btn-primary btn-sm" id="turnOnAlerts">Turn on reminders</button></div></div>`
     : a.length ? a.map(({ it, due, d }, i) => { const c = cat(it.catId), isLend = it.kind === 'lend';
         const when = d < 0 ? `Overdue ${-d}d` : d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : `In ${d} days`;
-        const what = isLend ? `${fmtMoney(lendState(it, T).outstanding)} ${it.dir === 'lent' ? 'to collect' : 'to repay'}` : it.kind === 'chit' ? `Round ${it.roundsDone + 1} · ${fmtMoney(it.installment)}` : fmtMoney(it.amount);
+        const what = isLend ? `${fmtMoney(lendState(it, T).outstanding)} ${it.dir === 'lent' ? 'to collect' : 'to repay'}` : it.kind === 'chit' ? `Round ${it.roundsDone + 1} · ${fmtMoney(it.installment)}` : fmtMoney(nextAmount(it));
         return `<button class="notif-item" data-goto="${it.id}" style="--i:${i}"><span class="notif-ic glyph" style="--accent:${isLend ? lendColor(it) : catColor(c)}">${isLend ? lendGlyph(it) : glyphHTML(c, it)}</span>
           <span style="min-width:0"><span class="notif-t">${esc(isLend ? lendWho(it) : it.name)}</span><span class="notif-s">${what} · ${fmtDate(due)}</span></span>
           <span class="notif-when badge ${d <= 1 ? 'due' : 'soon'}">${when}</span></button>`; }).join('')
@@ -2822,6 +2871,11 @@ function wire(){
   });
 
   bindSwitch('bOngoingRow', 'bOngoing', syncBillForm);
+  bindSwitch('bVaryRow', 'bVary', () => { varySig = ''; syncBillForm(); });
+  bindSwitch('bFeeRow', 'bFee', on => { syncBillForm(); if(on) setTimeout(() => $('#bFeeAmt').focus({ preventScroll:true }), 80); });
+  ['bAmt', 'bFeeAmt'].forEach(id => $('#' + id).addEventListener('input', syncBillForm));
+  $('#bStep').addEventListener('input', () => { varyRows.forEach(r => { r.own = false; }); syncBillForm(); });
+  $('#bAmts').addEventListener('input', onVaryInput); $('#bAmts').addEventListener('focusout', () => setTimeout(syncBillForm, 0));
   bindSwitch('bOthersRow', 'bOthers', on => { $('#bOthersFields').classList.toggle('hidden', !on); if(on) setTimeout(() => $('#bPayer').focus({ preventScroll:true }), 80); footShadow($('#billSheet')); });
   $('#bPayerPick').addEventListener('click', () => pickContactInto({ name:'bPayer', phone:'bPayerPhone', group:'bPayerPhoneG', auto: v => (v === undefined ? payerAutoName : (payerAutoName = v)) }));
   $('#othersTile').addEventListener('click', () => { filter = 'others'; renderHome(); flushBars(); $('#chips').scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block:'start' }); });
