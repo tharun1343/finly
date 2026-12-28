@@ -248,8 +248,9 @@ button.mini-stat:active{ transform:scale(.97); }
 .day.due.late{ --c:var(--rose); }
 .day.due:is(.soon, .late){ --ink:#241300; --edge:color-mix(in srgb, var(--c) 58%, #000); background:linear-gradient(180deg, color-mix(in srgb, var(--c) 74%, #fff), var(--c)); box-shadow:inset 0 1px 0 rgba(255,255,255,.55), 0 3px 0 var(--edge), 0 9px 11px -6px rgba(0,0,0,.8); }
 .day.due :is(span, b, i){ color:var(--ink); } .day.due.late{ --ink:#2A0507; }
-:root[data-theme="light"] .day.due{ --edge:color-mix(in srgb, var(--c) 45%, #fff); background:color-mix(in srgb, var(--c) 13%, #fff); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent), 0 3px 0 var(--edge), 0 8px 10px -6px rgba(10,10,14,.3); }
-:root[data-theme="light"] .day.due:is(.soon, .late){ --ink:#fff; --edge:color-mix(in srgb, var(--c) 70%, #000); background:linear-gradient(180deg, color-mix(in srgb, var(--c) 88%, #fff), var(--c)); box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 3px 0 var(--edge), 0 8px 10px -6px rgba(10,10,14,.35); }
+:root[data-theme="light"] .day.due{ --c:#FFB53D; --ink:#7A4300; --edge:color-mix(in srgb, var(--c) 62%, #B9B9C0); background:color-mix(in srgb, var(--c) 26%, #fff); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent), 0 3px 0 var(--edge), 0 8px 10px -6px rgba(10,10,14,.3); }
+:root[data-theme="light"] .day.due.late{ --c:#FF7A7F; --ink:#2A0507; } :root[data-theme="light"] .day.due.soon{ --ink:#241300; }
+:root[data-theme="light"] .day.due:is(.soon, .late){ --edge:color-mix(in srgb, var(--c) 66%, #000); background:linear-gradient(180deg, color-mix(in srgb, var(--c) 74%, #fff), var(--c)); box-shadow:inset 0 1px 0 rgba(255,255,255,.55), 0 3px 0 var(--edge), 0 8px 10px -6px rgba(10,10,14,.35); }
 .day.due:active{ transform:translateY(3px); box-shadow:0 0 0 var(--edge); }
 
 .section-head{ display:flex; justify-content:space-between; align-items:center; margin:22px 0 12px; gap:10px; }
@@ -1196,7 +1197,7 @@ body.auth-mode .nav-shield{ display:none; }
 .fhint.warn{ color:var(--warn); } #frShare .seg-btn:disabled{ opacity:.4; cursor:default; }
 
 /* ================= APP LOCK ================= */
-.lock{ position:fixed; inset:0; z-index:290; display:flex; align-items:center; justify-content:center; padding:calc(24px + var(--sat)) 24px calc(24px + var(--sab)); background:var(--bg); }
+.lock{ position:fixed; inset:0; z-index:290; display:flex; align-items:center; justify-content:center; padding:calc(24px + var(--sat)) 24px calc(24px + var(--sab)); background:var(--bg); outline:none; }
 .lk-card{ width:100%; max-width:340px; text-align:center; } .lk-card h1{ font-size:var(--t-2xl); font-weight:var(--w8); margin-bottom:8px; }
 .lk-card p{ font-size:var(--t-base); color:var(--text-dim); line-height:1.6; margin-bottom:24px; } .lk-card .link-btn{ margin-top:20px; padding:8px 12px; color:var(--text-dim); }
 .lock.cover .lk-card > :not(.brand-mark){ visibility:hidden; }

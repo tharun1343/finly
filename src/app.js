@@ -271,7 +271,7 @@ function drawFree(){
   $('#frCalc').innerHTML = (inc ? line('Income', fmtMoney(p.income)) : '') + line('Commitments', `${inc ? '− ' : ''}${fmtMoney(p.out)}`) + (inc ? line('Left each month', `<span class="${p.left < 0 ? 'neg' : ''}">${fmtMoney(p.left)}</span>`) : '')
     + line(p.faster && !p.own ? 'Extra, to start with' : 'Extra', p.extra ? `<span class="pos">${fmtMoney(p.extra)} a month</span>` : 'None') + line('With EMIs alone', monYear(p.emiEnd), 'total');
   $('#frNote').textContent = (p.own ? '' : 'As each EMI ends, its money is counted too, so the extra grows. ') + 'Paying early can also save interest, which is not counted here. Some banks charge a fee for it, so ask yours first. For a chit, extra means money kept aside for the rounds left.';
-  $('#frIncome').textContent = inc ? 'Change income' : 'Add income';
+  $('#frIncome').textContent = inc ? 'Edit income' : 'Add income';
   footShadow($('#freeSheet'));
 }
 function pickExtra(v){

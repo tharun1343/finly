@@ -60,7 +60,7 @@ async function ask(byTap){
 /** Shows the lock and waits: 'open' once unlocked, 'out' if they chose to log out and sign in again. */
 export function lockNow(){
   if(locked) return Promise.resolve('locked');
-  locked = true; say(); side(false); show(true); $('#lkGo').focus({ preventScroll:true });
+  locked = true; say(); side(false); show(true); $('#lockScreen').focus({ preventScroll:true });
   setTimeout(() => ask(false), 250);   // most phones let the prompt come up by itself; if not, the button is there
   return new Promise(r => { done = r; });
 }

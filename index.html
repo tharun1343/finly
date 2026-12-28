@@ -23,7 +23,7 @@
 <div class="info-pop" id="infoPop" role="tooltip"></div>
 <div class="coach hidden" id="coach" aria-live="polite"><div class="coach-hole" id="coachHole"></div><div class="coach-tip" id="coachTip"><div class="coach-arrow" id="coachArrow"></div><b id="coachTitle"></b><span id="coachText"></span><div class="coach-foot hidden" id="coachFoot"><span class="coach-count" id="coachCount"></span><button type="button" class="link-btn" id="coachSkip">Skip</button><button type="button" class="btn btn-primary btn-sm" id="coachNext">Next</button></div></div></div>
 
-<div class="lock hidden" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lkTitle">
+<div class="lock hidden" id="lockScreen" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="lkTitle">
   <div class="lk-card" id="lkMain">
     <div class="brand-mark fu-mark"><img src="./favicon.svg" alt=""></div>
     <h1 id="lkTitle">Finly is locked</h1>
@@ -606,7 +606,7 @@
     <div class="calc-box" id="frCalc"></div>
     <p class="fhint" id="frNote" style="margin:0 2px 14px"></p>
   </div>
-  <div class="sheet-foot"><button class="btn btn-secondary btn-grow" id="frIncome">Change income</button><button class="btn btn-primary btn-grow" data-close>Done</button></div>
+  <div class="sheet-foot"><button class="btn btn-secondary btn-grow" id="frIncome">Edit income</button><button class="btn btn-primary btn-grow" data-close>Done</button></div>
 </div></div>
 
 <div class="sheet-overlay" id="howSheet"><div class="sheet">
