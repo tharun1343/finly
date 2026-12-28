@@ -27,6 +27,10 @@ import android.os.PowerManager;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import androidx.activity.result.ActivityResult;
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -41,7 +45,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 /**
  * Small Android helpers Finly needs that no stock plugin covers:
  * battery-optimisation exemption, "install unknown apps" for in-app updates,
- * picking a contact with all of its numbers, and saving images to the gallery.
+ * picking a contact with all of its numbers, saving images to the gallery, and the app lock.
  */
 @CapacitorPlugin(
     name = "FinlySystem",
@@ -67,6 +71,56 @@ public class FinlySystemPlugin extends Plugin {
         ev.put("status", status);
         ev.put("message", message == null ? "" : message);
         p.notifyListeners("installResult", ev);
+    }
+
+    /* ---------- app lock ---------- */
+
+    /** Fingerprint or face, with the phone's own PIN, pattern or password as the fallback. */
+    private static final int UNLOCK_WITH = BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+
+    @PluginMethod
+    public void lockStatus(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("ready", BiometricManager.from(getContext()).canAuthenticate(UNLOCK_WITH) == BiometricManager.BIOMETRIC_SUCCESS);
+        call.resolve(r);
+    }
+
+    /** Shows Android's own prompt. Resolves { ok } once: true when the phone recognised the person, false when cancelled or failed. */
+    @PluginMethod
+    public void unlock(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            // Android drops the prompt silently while the app is still coming back: say no, so the Unlock button can ask again
+            if (getActivity().getSupportFragmentManager().isStateSaved()) {
+                answer(call, false);
+                return;
+            }
+            try {
+                BiometricPrompt prompt = new BiometricPrompt(getActivity(), ContextCompat.getMainExecutor(getContext()), new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                        answer(call, true);
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int code, @NonNull CharSequence message) {
+                        answer(call, false);
+                    }
+                });
+                prompt.authenticate(new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Unlock Finly")
+                    .setAllowedAuthenticators(UNLOCK_WITH)
+                    .setConfirmationRequired(false)
+                    .build());
+            } catch (Exception e) {
+                call.reject("Could not ask for the fingerprint or face", e);
+            }
+        });
+    }
+
+    private static void answer(PluginCall call, boolean ok) {
+        JSObject r = new JSObject();
+        r.put("ok", ok);
+        call.resolve(r);
     }
 
     /* ---------- battery ---------- */
