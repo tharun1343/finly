@@ -203,6 +203,10 @@
     <div class="section-head"><div class="section-title">Active commitments <small id="activeCount"></small></div>
       <button class="section-link" id="sortBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 6h18M6 12h12M10 18h4"/></svg><span id="sortLabel">Due date</span></button></div>
     <div class="card-list" id="cardList"></div>
+    <div class="hidden" id="homeClosed">
+      <button type="button" class="closed-toggle" id="homeClosedBtn" aria-expanded="false"><span>Closed EMIs <small id="homeClosedCount"></small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m6 9 6 6 6-6"/></svg></button>
+      <div class="closed-list fill hidden" id="homeClosedList"></div>
+    </div>
   </section>
 
   <!-- STATS -->
@@ -236,10 +240,8 @@
     <div class="card">
       <div class="card-top">
         <div class="card-title">Monthly outflow <button type="button" class="info-i" data-info="What you pay each month, split by category. Only active items count; quarterly, half-yearly and yearly payments are spread per month." aria-label="More info">i</button></div>
-        <div class="segmented compact" id="chartToggle"><div class="seg-thumb"></div><button class="seg-btn sel" data-view="bar">Bar</button><button class="seg-btn" data-view="circle">Circle</button></div>
       </div>
-      <div id="outflowBar"></div>
-      <div id="outflowDonut" class="hidden"></div>
+      <div id="outflowDonut"></div>
     </div>
     <div class="card">
       <div class="card-top">
@@ -268,8 +270,10 @@
       <div class="wh-card debt"><img class="e3d wh-ic" src="./e3d/1f4b8.webp" alt="" draggable="false"><div class="label-caps">Chit debt</div><div class="wh-value" id="whDebt">₹0</div><div class="wh-foot" id="whDebtFoot">—</div></div>
     </div>
     <div class="segmented" id="chitFilter" style="margin-bottom:14px"><div class="seg-thumb"></div><button class="seg-btn sel" data-f="all">All <span class="seg-n" id="cfAll"></span></button><button class="seg-btn" data-f="save">Savings <span class="seg-n" id="cfSave"></span></button><button class="seg-btn" data-f="debt">Debt <span class="seg-n" id="cfDebt"></span></button></div>
+    <div class="section-head chit-line"><div class="section-title">Running <small id="chitCount"></small></div>
+      <button class="section-link" id="chitSortBtn" aria-label="Change the order"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 6h18M6 12h12M10 18h4"/></svg><span id="chitSortLabel">Due date</span></button></div>
     <div id="chitList"></div>
-    <div class="section-head" id="closedHead"><div class="section-title">Closed <small id="closedCount"></small></div></div>
+    <div class="section-head" id="closedHead"><div class="section-title">Closed chits <small id="closedCount"></small></div></div>
     <div class="closed-list fill" id="closedList"></div>
   </section>
 
@@ -696,7 +700,9 @@
 <div class="sheet-overlay" id="planSheet"><div class="sheet">
   <div class="sheet-top"><div class="sheet-handle"></div><div class="sheet-head"><div><div class="sheet-title" id="plTitle">Monthly plan</div><div class="sheet-sub" id="plSub"></div></div><button class="sheet-x" data-close aria-label="Close"></button></div></div>
   <div class="sheet-scroll">
-    <div class="segmented" id="plMonth" style="margin-bottom:14px"><div class="seg-thumb"></div><button type="button" class="seg-btn" data-m="0">This month</button><button type="button" class="seg-btn sel" data-m="1">Next month</button></div>
+    <div class="plan-pick"><div class="segmented" id="plMonth"><div class="seg-thumb"></div><button type="button" class="seg-btn" data-m="0">This month</button><button type="button" class="seg-btn sel" data-m="1">Next month</button></div>
+      <button type="button" class="icon-btn" id="plCal" aria-label="Choose another month" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2.500"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button></div>
+    <div class="mon-pick hidden" id="plGrid"><div class="mon-head"><button type="button" class="mini-btn" data-y="-1" aria-label="Year before"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m15 18-6-6 6-6"/></svg></button><b id="plYear"></b><button type="button" class="mini-btn" data-y="1" aria-label="Year after"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m9 18 6-6-6-6"/></svg></button></div><div class="mon-grid" id="plMonths"></div></div>
     <div class="plan-img-wrap"><div class="plan-skel" id="plSkel"></div><img id="plImg" class="hidden" alt="Monthly plan"></div>
   </div>
   <div class="sheet-foot"><button class="btn btn-secondary" id="plSave">Save</button><button class="btn btn-wa btn-grow" id="plShare">Share to WhatsApp</button></div>
