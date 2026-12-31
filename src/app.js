@@ -1,6 +1,6 @@
 import { $, $$, esc, ICON, T, refreshToday, parseISO, toISO, addDays, addMonths, dayNum, diffDays, fmtDate, fmtShort, fmtMonth, fmtMoney, round2, uid, clone, num, isInt, reduceMotion, ago } from './util.js';
 import { PALETTES, CATS, TOKEN_MAP, paletteVars, palKey } from './palettes.js';
-import { dues, payoff, roadColumns, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
+import { dues, endDate, payoff, roadColumns, monthSummary, monthByMonth, endings, nextDays, fmtCompact, shiftMonth, thisMonth } from './insights.js';
 import { nextAmount, usualAmount, leftAmount, feeDue, paidCount } from './emi.js';
 import { store, commitState, replaceState, onSyncStatus, syncStatus, scheduleSync, runSync, onRemoteChanges, syncNow, pendingCount, queueFileDelete, clearFileDelete, dueFileDeletes, onAfterSync } from './data.js';
 import { MAX_FILES, prepareFile, putLocal, thumbUrl, openAttachment, openBlob, syncFiles, FileError } from './files.js';
@@ -128,7 +128,7 @@ function setSetting(patch){ commit(() => Object.assign(st().settings, patch)); a
    RENDER
 ================================================================ */
 const seen = new Set(), prevPct = {}, lastNum = {};
-let filter = 'all', sortMode = 'due', page = 'home', byView = 'active', chitFilter = 'all';
+let filter = 'all', sortMode = 'due', page = 'home', byView = 'active', chitFilter = 'all', chitSort = 'due';
 
 const HAS3D = new Set(Object.keys(E3D).map(e3dCode));
 /** A bundled 3D image for the emoji when we have one, else the plain emoji. */
@@ -336,6 +336,7 @@ function renderHome(){
   const list = act.filter(i => filter === 'all' || (filter === 'others' ? paidByOther(i) : i.catId === filter)), amt = it => it.kind === 'chit' ? it.installment : nextAmount(it), away = it => diffDays(T, nextDue(it));
   list.sort(sortMode === 'due' ? (a, b) => dayNum(nextDue(a)) - dayNum(nextDue(b)) : (a, b) => amt(b) - amt(a));
   $('#activeCount').textContent = list.length || '';
+  renderClosedEmis();
   $('#sortBtn').classList.toggle('hidden', list.length < 2);
   // sorted by date, the list is split by how soon something needs you: one group under the other, each using the full width
   let n = 0;
@@ -371,10 +372,7 @@ function renderStats(){
   const t = totals();
   renderMonths(); renderEndings();
   const rows = st().cats.map(c => ({ c, v: t.byCat[c.id] || 0 })).filter(r => r.v > 0).sort((a, b) => b.v - a.v);
-  const total = rows.reduce((s, r) => s + r.v, 0), max = Math.max(1, ...rows.map(r => r.v));
-  $('#outflowBar').innerHTML = rows.length ? rows.map(r => `<div class="bar-row"><div class="bar-row-top"><div class="bl"><span class="sw" style="background:${catColor(r.c)}"></span>${esc(r.c.name)}</div><div class="bv">${fmtMoney(Math.round(r.v))}</div></div>
-      <div class="track"><div class="bar" data-pct="${Math.round(r.v / max * 100)}" style="width:0;--c:${catColor(r.c)}"></div></div></div>`).join('')
-    : '<div class="empty" style="padding:20px">Nothing to chart yet.</div>';
+  const total = rows.reduce((s, r) => s + r.v, 0);
   let acc = 0;
   const stops = rows.map(r => { const a = acc / total * 100; acc += r.v; return `${catColor(r.c)} ${a.toFixed(2)}% ${(acc / total * 100).toFixed(2)}%`; }).join(', ');
   $('#outflowDonut').innerHTML = rows.length ? `<div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops})"><div class="donut-hole"><b>${fmtMoney(Math.round(total))}</b><span>per month</span></div></div></div>` +
@@ -455,18 +453,31 @@ function renderWallet(){
   $('#whDebtFoot').textContent = t.takenCount ? `${t.takenCount} taken, still paying` : 'No pot taken';
   const all = activeItems().filter(i => i.kind === 'chit'), saving = all.filter(i => !i.taken), debt = all.filter(i => i.taken);
   $('#cfAll').textContent = all.length || ''; $('#cfSave').textContent = saving.length || ''; $('#cfDebt').textContent = debt.length || '';
-  const chits = chitFilter === 'save' ? saving : chitFilter === 'debt' ? debt : all;
+  // the next one to pay comes first, or the biggest
+  const chits = [...(chitFilter === 'save' ? saving : chitFilter === 'debt' ? debt : all)].sort((a, b) => (chitSort === 'amount' ? b.installment - a.installment : 0) || dayNum(nextDue(a)) - dayNum(nextDue(b)) || b.installment - a.installment);
+  $('.chit-line').classList.toggle('hidden', !chits.length); $('#chitCount').textContent = chits.length || ''; $('#chitSortBtn').classList.toggle('hidden', chits.length < 2);
   setHTML($('#chitList'), chits.length ? `<div class="fill">${chits.map(chitDetail).join('')}</div>` : firstLoad() ? skel.cards(1)
     : all.length ? `<div class="empty"><div class="em">${e3d(chitFilter === 'debt' ? '🎉' : '🤝')}</div><b>${chitFilter === 'debt' ? 'No chits taken yet' : 'No chits in savings'}</b>${chitFilter === 'debt' ? 'Chits move here once you take the pot.' : 'Every active chit has been taken.'}</div>`
     : `<div class="empty"><div class="em">${e3d('🤝')}</div><b>No active chit funds</b>Tap + to add one.</div>`);
-  const cl = closedItems();
+  const cl = closedItems().filter(i => i.kind === 'chit');
   $('#closedCount').textContent = cl.length ? `(${cl.length})` : '';
-  setHTML($('#closedList'), cl.length ? cl.map(it => { const c = cat(it.catId);
-    const sub = it.kind === 'chit' ? `${it.members} rounds${it.taken ? ' · received ' + fmtMoney(it.taken.received) : ''}`
-      : it.foreclosed ? `${it.tenureTotal - it.foreclosed.emisLeft} of ${it.tenureTotal} paid${it.foreclosed.saved > 0 ? ` · saved ${fmtMoney(it.foreclosed.saved)}` : ''}` : `${it.tenureTotal} months`;
-    return `<div class="closed-row" data-id="${it.id}" style="--accent:${catColor(c)}"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="cr-name">${esc(it.name)}</div><div class="cr-sub">${it.foreclosed ? 'Foreclosed' : 'Closed'} ${fmtDate(it.closedOn)} · ${sub}</div></div><div class="cr-amt"><span>Paid</span>${fmtMoney(itemPaid(it))}</div>
-      ${it.kind === 'chit' ? `<button class="mini-btn" data-act="hist" aria-label="View all rounds of ${esc(it.name)}">${ICON.history}</button>` : ''}<button class="mini-btn" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}</button></div>`; }).join('')
-    : '<div class="empty" style="padding:22px">Completed EMIs and chits move here automatically.</div>');
+  setHTML($('#closedList'), cl.length ? cl.map(closedRow).join('') : '<div class="empty" style="padding:22px">Finished chit funds move here by themselves.</div>');
+}
+/** One finished EMI or chit: what it was, when it closed and what was paid. */
+function closedRow(it){
+  const c = cat(it.catId);
+  const sub = it.kind === 'chit' ? `${it.members} rounds${it.taken ? ' · received ' + fmtMoney(it.taken.received) : ''}`
+    : it.foreclosed ? `${it.tenureTotal - it.foreclosed.emisLeft} of ${it.tenureTotal} paid${it.foreclosed.saved > 0 ? ` · saved ${fmtMoney(it.foreclosed.saved)}` : ''}` : `${it.tenureTotal} months`;
+  return `<div class="closed-row" data-id="${it.id}" style="--accent:${catColor(c)}"><div class="glyph">${glyphHTML(c, it)}</div><div style="min-width:0"><div class="cr-name">${esc(it.name)}</div><div class="cr-sub">${it.foreclosed ? 'Foreclosed' : 'Closed'} ${fmtDate(it.closedOn)} · ${sub}</div></div><div class="cr-amt"><span>Paid</span>${fmtMoney(itemPaid(it))}</div>
+      ${it.kind === 'chit' ? `<button class="mini-btn" data-act="hist" aria-label="View all rounds of ${esc(it.name)}">${ICON.history}</button>` : ''}<button class="mini-btn" data-export="${it.id}" aria-label="Export ${esc(it.name)}">${ICON.export}</button></div>`;
+}
+/* finished EMIs sit at the end of Home, folded away until you want them */
+const CLOSED_KEY = 'finly-closed-open';
+function renderClosedEmis(){
+  const cl = closedItems().filter(i => i.kind !== 'chit'), open = localStorage.getItem(CLOSED_KEY) === '1';
+  $('#homeClosed').classList.toggle('hidden', !cl.length); $('#homeClosedCount').textContent = `(${cl.length})`;
+  $('#homeClosedBtn').setAttribute('aria-expanded', String(open)); $('#homeClosedList').classList.toggle('hidden', !open);
+  setHTML($('#homeClosedList'), open ? cl.map(closedRow).join('') : '');
 }
 
 /** Each choice is a small preview: a card and a button in those colours. */
@@ -618,7 +629,7 @@ async function doPay(id, { date = T, fee = 0 } = {}){
     if(!x.ongoing) x.tenureLeft -= 1;
     if(!x.ongoing && x.tenureLeft === 0){ x.status = 'closed'; x.closedOn = T; }
     else { x.due = newDue; if(x.amounts) x.amount = usualAmount(x); }
-  }, closing ? { type:'success', title:`${name} fully paid 🎉`, body:'Moved to Closed in Chits.' }
+  }, closing ? { type:'success', title:`${name} fully paid 🎉`, body:'Moved to Closed EMIs, at the end of Home.' }
              : { type:'success', title: date !== T && !fee ? 'Marked as paid on time' : 'Marked as paid', body:`${name} · ${fmtMoney(amt)}${fee ? ` + ${fmtMoney(fee)} late charges` : ''} · next${findItem(id).amounts || pf ? ` ${fmtMoney(usualAmount(it, 1))}` : ''} due ${fmtDate(newDue)}` });
   if(!closing) flashCard(id);
 }
@@ -1268,7 +1279,7 @@ function saveForeclose(){
       x.history.push({ date:c.date, amount:total, foreclose:true, n:null, ...(c.fee ? { closeFee:round2(c.fee) } : {}) });
       x.foreclosed = { date:c.date, amount:round2(c.amt), charges:round2(c.fee), emisLeft:x.tenureLeft, saved };
       x.paid = round2(x.paid + total); x.lastPaid = c.date; x.tenureLeft = 0; x.status = 'closed'; x.closedOn = c.date; },
-      { type:'success', title:`${name} foreclosed 🎉`, body: saved > 0 ? `Saved ${fmtMoney(saved)} against the EMIs left · moved to Closed.` : 'Moved to Closed.' });
+      { type:'success', title:`${name} foreclosed 🎉`, body: saved > 0 ? `Saved ${fmtMoney(saved)} against the EMIs left. It is in Closed EMIs, at the end of Home.` : 'Moved to Closed EMIs, at the end of Home.' });
   }});
 }
 
@@ -1490,7 +1501,7 @@ function drawCoach(){
   });
 }
 /* ---------- what's new tour: after an update, point at each new feature once ---------- */
-const TOUR_VERSION = '3.2.1';
+const TOUR_VERSION = '3.3';
 const TOUR_30 = [
   { page:'home', sel:'.hero:not(.clear)', title:'New: your way out of debt', text:'Each step is what you will still owe as the months go by. The flag is the month you finish. Earn more and it moves closer.' },
   { page:'home', sel:'#upNext', title:'New: the next 14 days', text:'See which days have a payment and how much. Tap a day to go to it.' },
@@ -1498,15 +1509,18 @@ const TOUR_30 = [
 ], PROFILE_STEP = { page:'home', sel:'#hdrAvatar', title:'Profile is up here now', text:'Tap your icon for your profile, app lock and settings.' },
   EMI_STEP = { page:'home', sel:'#fab', title:'New when you add an EMI', text:'Set an amount that changes each month, or a one-time processing fee on the first EMI.' },
   PAY_STEP = { page:'home', sel:'#cardList .pay-btn.early', title:'Orange means pay early', text:'Green shows what is paid. White is due now. Orange pays the next one before its date.' }, CALC_STEP = { page:'home', sel:'.hero:not(.clear) #calcBtn', title:'New: debt-free calculator', text:'Choose or type what you could pay extra each month and see how soon it ends. The date follows your income too.' },
-  LOCK_STEP = { page:'profile', sel:'#lockRow', title:'New: app lock', text:'Turn it on to open Finly with your fingerprint or face.' }, TOUR_31 = [PROFILE_STEP, CALC_STEP, LOCK_STEP], TOUR_32 = [PROFILE_STEP, EMI_STEP, PAY_STEP];
-let tour = null, TOUR_STEPS = TOUR_32;
+  LOCK_STEP = { page:'profile', sel:'#lockRow', title:'New: app lock', text:'Turn it on to open Finly with your fingerprint or face.' }, TOUR_31 = [PROFILE_STEP, CALC_STEP, LOCK_STEP], TOUR_32 = [PROFILE_STEP, EMI_STEP, PAY_STEP], TOUR_33 = [
+  { page:'wallet', sel:'#chitSortBtn', title:'Chits are in order now', text:'The next one to pay comes first. Tap here to sort by amount instead.' },
+  { page:'profile', sel:'#openPlan', title:'A plan for any month', text:'Open it and tap the calendar to choose an upcoming month.' }
+];
+let tour = null, TOUR_STEPS = TOUR_33;
 const shown = el => !!el && el.getClientRects().length > 0 && !el.closest('.hidden');
 function maybeStartTour(tries = 0){
   if(localStorage.getItem('finly-tour') === TOUR_VERSION) return;
   if(!st().items.length){ localStorage.setItem('finly-tour', TOUR_VERSION); return; }   // brand-new account: nothing changed for them
   if(needsWhatsapp() || coachStep) return;
   if(openStack.length){ if(tries < 40) setTimeout(() => maybeStartTour(tries + 1), 1000); return; }
-  TOUR_STEPS = { '3.2':TOUR_32, '3.1':TOUR_31, '3.0':TOUR_31 }[localStorage.getItem('finly-tour')] || TOUR_30;   // two or three steps, only what is new to them
+  TOUR_STEPS = { '3.2.1':TOUR_33, '3.2':TOUR_32, '3.1':TOUR_31, '3.0':TOUR_31 }[localStorage.getItem('finly-tour')] || TOUR_30;   // two or three steps, only what is new to them
   localStorage.setItem('finly-tour', TOUR_VERSION);
   tour = { i:0 }; drawTour();
 }
@@ -1532,16 +1546,19 @@ function drawTour(){
     }
     hole.classList.remove('none'); $('#coachArrow').style.display = '';
     const fixed = getComputedStyle(t).position === 'fixed';
-    if(!fixed) t.scrollIntoView({ block:'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
-    setTimeout(() => {
-      if(!tour) return;
+    // jump, don't glide: on a slow screen a smooth scroll starts late, and the guide would point at where things used to be
+    if(!fixed) t.scrollIntoView({ block:'center', behavior:'instant' });
+    const step = tour.i;
+    const place = () => {
+      if(!tour || tour.i !== step) return;
       const r = t.getBoundingClientRect(), pad = 6;
       Object.assign(hole.style, { left:(r.left - pad) + 'px', top:(r.top - pad) + 'px', width:(r.width + pad * 2) + 'px', height:(r.height + pad * 2) + 'px' });
       const below = r.top < innerHeight / 2;
       tip.classList.toggle('below', below);
       tip.style.top = below ? (r.bottom + 22) + 'px' : ''; tip.style.bottom = below ? '' : (innerHeight - r.top + 22) + 'px';
       $('#coachArrow').style.left = Math.max(18, Math.min(tip.offsetWidth - 30, r.left + r.width / 2 - tip.getBoundingClientRect().left - 9)) + 'px';
-    }, fixed ? 30 : 420);
+    };
+    requestAnimationFrame(place); setTimeout(place, 400);   // once more when the page has settled
     return;
   }
   if(tour) endTour();
@@ -1578,12 +1595,15 @@ function planRows(key){
       }
     }
   }
-  for(const it of activeLends()){ const d = lendDue(it); if(d && inMonth(d)) rows.push({ date:d, name: lendWho(it), sub:'Ledger', amount: lendState(it, d).outstanding, bank:'' }); }
+  for(const it of activeLends()){ const d = lendDue(it); if(d && inMonth(d)) rows.push({ date:d, name: lendWho(it), sub: it.dir === 'lent' ? 'Ledger · money you get back' : 'Ledger', amount: lendState(it, d).outstanding, bank:'', other: it.dir === 'lent', back: it.dir === 'lent' }); }
   return { y, m, rows: rows.sort((a, b) => dayNum(a.date) - dayNum(b.date)) };
 }
+/** What you pay yourself: entries someone else pays, and money coming back to you, are listed but not added. */
+const planTotal = rows => rows.filter(r => !r.other).reduce((t, r) => t + r.amount, 0);
 function drawPlan(key){
   const { y, m, rows } = planRows(key), pal = paletteVars(st().settings.palette, 'dark');
-  const W = 1080, rowH = 132, head = 330, foot = 170, H = head + Math.max(1, rows.length) * rowH + foot;
+  const others = rows.filter(r => r.other), mine = rows.length - others.length;
+  const W = 1080, rowH = 132, head = 330, foot = others.length ? 206 : 170, H = head + Math.max(1, rows.length) * rowH + foot;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d'), F = 'Figtree, -apple-system, "Segoe UI", Roboto, sans-serif';
   const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, pal.bgElev); bg.addColorStop(1, pal.bg); g.fillStyle = bg; g.fillRect(0, 0, W, H);
@@ -1591,9 +1611,9 @@ function drawPlan(key){
   const month = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month:'long', year:'numeric' });
   g.fillStyle = pal.primary2; g.font = `600 34px ${F}`; g.fillText('FINLY · MONTHLY PLAN', 72, 108);
   g.fillStyle = '#FFFFFF'; g.font = `800 76px ${F}`; g.fillText(month, 72, 196);
-  const total = rows.filter(r => !r.other).reduce((t, r) => t + r.amount, 0);
+  const total = planTotal(rows);
   g.fillStyle = 'rgba(255,255,255,.65)'; g.font = `500 34px ${F}`;
-  g.fillText(`${displayName()} · ${rows.length} payment${rows.length === 1 ? '' : 's'} · ${fmtMoney(Math.round(total))}`, 72, 256);
+  g.fillText(`${displayName()} · ${mine} payment${mine === 1 ? '' : 's'} · ${fmtMoney(Math.round(total))}`, 72, 256);
   let yy = head;
   if(!rows.length){ g.fillStyle = 'rgba(255,255,255,.8)'; g.font = `600 40px ${F}`; g.fillText('Nothing due this month 🎉', 72, yy + 80); yy += rowH; }
   for(const r of rows){
@@ -1604,23 +1624,40 @@ function drawPlan(key){
     g.font = `600 22px ${F}`; g.fillText(d.toLocaleDateString('en-IN', { weekday:'short' }).toUpperCase(), 126, yy + 90); g.textAlign = 'left';
     const maxW = W - 112 - 140 - 300;
     const clip = (t, font) => { g.font = font; let s_ = t; while(g.measureText(s_).width > maxW && s_.length > 3) s_ = s_.slice(0, -2); return s_ === t ? t : s_ + '…'; };
-    g.fillStyle = '#FFFFFF'; g.fillText(clip(r.name, `700 36px ${F}`), 200, yy + 54);
+    g.fillStyle = r.other ? 'rgba(255,255,255,.62)' : '#FFFFFF'; g.fillText(clip(r.name, `700 36px ${F}`), 200, yy + 54);
     g.fillStyle = 'rgba(255,255,255,.6)'; g.fillText(clip([r.sub, r.bank].filter(Boolean).join(' · '), `500 26px ${F}`), 200, yy + 92);
-    g.fillStyle = '#FFFFFF'; g.font = `800 38px ${F}`; g.textAlign = 'right'; g.fillText(fmtMoney(Math.round(r.amount)), W - 84, yy + 70); g.textAlign = 'left';
+    g.textAlign = 'right'; g.fillStyle = r.other ? 'rgba(255,255,255,.62)' : '#FFFFFF'; g.font = `800 38px ${F}`; g.fillText(fmtMoney(Math.round(r.amount)), W - 84, yy + (r.other ? 54 : 70));
+    if(r.other){ g.fillStyle = pal.warn; g.font = `700 26px ${F}`; g.fillText('(excluded)', W - 84, yy + 92); }
+    g.textAlign = 'left';
     yy += rowH;
   }
-  g.fillStyle = pal.primary + '26'; g.beginPath(); g.roundRect(56, yy + 10, W - 112, 96, 28); g.fill();
+  g.fillStyle = pal.primary + '26'; g.beginPath(); g.roundRect(56, yy + 10, W - 112, others.length ? 132 : 96, 28); g.fill();
   g.fillStyle = '#FFFFFF'; g.font = `700 36px ${F}`; g.fillText('Total for the month', 92, yy + 70);
   g.textAlign = 'right'; g.fillStyle = pal.good; g.font = `800 40px ${F}`; g.fillText(fmtMoney(Math.round(total)), W - 92, yy + 72); g.textAlign = 'left';
+  if(others.length){ g.fillStyle = pal.warn; g.font = `600 26px ${F}`; const sum = xs => fmtMoney(Math.round(xs.reduce((t, r) => t + r.amount, 0))), paid = others.filter(r => !r.back), back = others.filter(r => r.back);
+    g.fillText(`${[paid.length && `${sum(paid)} paid by others`, back.length && `${sum(back)} to receive`].filter(Boolean).join(' and ')} (excluded)`, 92, yy + 114); }
   g.fillStyle = 'rgba(255,255,255,.45)'; g.font = `500 24px ${F}`; g.fillText(`Made with Finly · ${fmtDate(T)}`, 72, H - 40);
-  return { canvas:c, month, count: rows.length, total };
+  return { canvas:c, month, count:mine, excluded:others.length, total };
+}
+/* choosing another month: a small calendar of months, each with what you would pay in it */
+let plYear = 0;
+/** Up to the last payment of anything running, and at least a year ahead. */
+const planLast = () => [shiftMonth(thisMonth(), 12), ...activeItems().map(it => endDate(it, H)?.slice(0, 7)).filter(Boolean)].sort().pop();
+function planGrid(open){
+  $('#plGrid').classList.toggle('hidden', !open); $('#plCal').setAttribute('aria-expanded', String(open)); if(!open) return;
+  const first = thisMonth(), last = planLast(), y1 = +first.slice(0, 4), y2 = +last.slice(0, 4); plYear = Math.min(y2, Math.max(y1, plYear || +planMonth.slice(0, 4)));
+  $('#plYear').textContent = plYear;
+  $('#plGrid [data-y="-1"]').disabled = plYear <= y1; $('#plGrid [data-y="1"]').disabled = plYear >= y2;
+  $('#plMonths').innerHTML = Array.from({ length:12 }, (_, i) => { const k = monthKey(plYear, i), ok = k >= first && k <= last, sum = ok ? planTotal(planRows(k).rows) : 0;
+    return `<button type="button" class="mon ${k === planMonth ? 'sel' : ''}" data-k="${k}" ${ok ? '' : 'disabled'}><b>${new Date(plYear, i, 1).toLocaleDateString('en-IN', { month:'short' }).slice(0, 3)}</b><i>${!ok ? '' : sum ? fmtCompact(sum) : 'None'}</i></button>`; }).join('');
 }
 async function openPlan(key){
   const now = parseISO(T), nx = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const keys = [monthKey(now.getFullYear(), now.getMonth()), monthKey(nx.getFullYear(), nx.getMonth())];
   planMonth = key || keys[1];
   $$('#plMonth .seg-btn').forEach(b => b.classList.toggle('sel', keys[+b.dataset.m] === planMonth));
-  $('#plMonth').classList.toggle('hidden', !keys.includes(planMonth));
+  $('#plMonth').classList.toggle('none', !keys.includes(planMonth)); $('#plCal').classList.toggle('on', !keys.includes(planMonth));
+  planGrid(false);
   // open straight away with a skeleton, then swap in the image once it's drawn
   const seq = ++planSeq, img = $('#plImg');
   planBlob = null; img.classList.add('hidden'); $('#plSkel').classList.remove('hidden');
@@ -1635,7 +1672,7 @@ async function openPlan(key){
   if(seq !== planSeq) return;
   planBlob = blob;
   $('#plTitle').textContent = `${p.month} plan`;
-  $('#plSub').textContent = `${p.count} payment${p.count === 1 ? '' : 's'} · ${fmtMoney(Math.round(p.total))}`;
+  $('#plSub').textContent = `${p.count} payment${p.count === 1 ? '' : 's'} · ${fmtMoney(Math.round(p.total))}${p.excluded ? ` · ${p.excluded} excluded` : ''}`;
   if(img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
   img.onload = () => { if(seq !== planSeq) return; $('#plSkel').classList.add('hidden'); img.classList.remove('hidden'); img.classList.add('fade-in'); };
   img.src = URL.createObjectURL(planBlob);
@@ -2814,6 +2851,8 @@ function wire(){
   $('#openPlan').addEventListener('click', () => openPlan());
   bindSeg($('#plMonth'), b => { const now = parseISO(T), nx = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     openPlan(b.dataset.m === '0' ? monthKey(now.getFullYear(), now.getMonth()) : monthKey(nx.getFullYear(), nx.getMonth())); });
+  $('#plCal').addEventListener('click', () => { plYear = 0; planGrid($('#plGrid').classList.contains('hidden')); });
+  $('#plGrid').addEventListener('click', e => { const y = e.target.closest('[data-y]'), k = e.target.closest('[data-k]'); if(y){ plYear += +y.dataset.y; planGrid(true); } else if(k) openPlan(k.dataset.k); });
   $('#plShare').addEventListener('click', sharePlan);
   $('#plSave').addEventListener('click', () => planBlob && saveImageToGallery(planBlob, `finly-plan-${planMonth}.png`));
   $('#openDevices').addEventListener('click', openDevices);
@@ -2843,7 +2882,9 @@ function wire(){
   $('#chooseBill').addEventListener('click', () => { closeSheet('chooserSheet'); setTimeout(() => openBillSheet(null), 140); });
   $('#chooseChit').addEventListener('click', () => { closeSheet('chooserSheet'); setTimeout(() => openChitSheet(null), 140); });
   $('#cardList').addEventListener('click', e => { const em = e.target.closest('[data-empty]'); if(em) return em.dataset.empty === 'bill' ? openBillSheet(null) : openChitSheet(null); onCardAction(e); });
-  ['#chitList', '#closedList', '#byList'].forEach(s => $(s).addEventListener('click', onCardAction));
+  $('#chitSortBtn').addEventListener('click', () => { chitSort = chitSort === 'due' ? 'amount' : 'due'; $('#chitSortLabel').textContent = chitSort === 'due' ? 'Due date' : 'Amount'; flip($('#chitList'), renderWallet); flushBars(); });
+  $('#homeClosedBtn').addEventListener('click', () => { localStorage.setItem(CLOSED_KEY, localStorage.getItem(CLOSED_KEY) === '1' ? '0' : '1'); renderClosedEmis(); });
+  ['#chitList', '#closedList', '#homeClosedList', '#byList'].forEach(s => $(s).addEventListener('click', onCardAction));
   $$('[data-export-all]').forEach(b => b.addEventListener('click', () => openExport(null)));
   $('#howBtn').addEventListener('click', () => openSheet('howSheet'));
   $('#bellBtn').addEventListener('click', openAlerts);
@@ -2864,11 +2905,6 @@ function wire(){
   $('#avPhoto').addEventListener('click', () => { const p = $('#avatarPicker'); p.value = ''; p.click(); });
   $('#avatarPicker').addEventListener('change', e => { const f = e.target.files?.[0]; if(f) onAvatarPicked(f); });
   bindSeg($('#byToggle'), b => { byView = b.dataset.v; renderStats(); flushBars(); });
-  bindSeg($('#chartToggle'), b => {
-    const circle = b.dataset.view === 'circle';
-    $('#outflowBar').classList.toggle('hidden', circle); $('#outflowDonut').classList.toggle('hidden', !circle);
-    if(!circle){ renderStats(); flushBars(); } else { const d = $('#outflowDonut .donut'); if(d){ d.style.animation = 'none'; void d.offsetWidth; d.style.animation = ''; } }
-  });
 
   bindSwitch('bOngoingRow', 'bOngoing', syncBillForm);
   bindSwitch('bVaryRow', 'bVary', () => { varySig = ''; syncBillForm(); });
